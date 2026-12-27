@@ -1,3 +1,6 @@
+import { redirect } from "next/navigation";
+
+import { isAuthenticated } from "../lib/auth";
 import { addTask, completeTask, decide, deleteTask, replayJob, setPaused } from "./actions";
 import { api } from "./api";
 
@@ -8,6 +11,9 @@ const when = (iso: string | null) =>
     weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "no deadline";
 
 export default async function Page() {
+  if (!(await isAuthenticated())) {
+    redirect("/login");
+  }
   let data: any;
   try {
     data = await api("/overview");

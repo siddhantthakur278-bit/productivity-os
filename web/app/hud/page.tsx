@@ -1,12 +1,13 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { useEffect, useRef } from "react";
-import * as actions from "./actions";
-import "./engine/hud.css";
-import { mount } from "./engine/hud.js";
+import { isAuthenticated } from "../../lib/auth";
+import HudClient from "./hud-client";
 
-export default function Hud() {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => mount(ref.current!, actions), []);
-  return <div ref={ref} style={{ position: "fixed", inset: 0, overflowY: "auto" }} />;
+export const dynamic = "force-dynamic";
+
+export default async function HudPage() {
+  if (!(await isAuthenticated())) {
+    redirect("/login");
+  }
+  return <HudClient />;
 }
