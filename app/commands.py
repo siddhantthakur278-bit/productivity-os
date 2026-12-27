@@ -55,6 +55,10 @@ def _rules_parse(text: str) -> ParsedCommand | None:
     low = raw.lower()
     if not low:
         return ParsedCommand(intent="unknown", pod_id=6, reply="Say a command like brief, pause, sync mail, or add task.")
+    if re.search(r"\b(pause|stop|band|rok|roko)\b.*\b(song|music|video|gaana|gana|youtube|spotify|track)\b", low) or re.search(r"\b(song|music|video|gaana|gana|youtube|spotify)\b.*\b(pause|stop|band|rok|roko)\b", low):
+        return ParsedCommand(intent="media_control", pod_id=7, argument="pause_media", reply="Song aur video pause kar rahi hoon.")
+    if re.search(r"\b(resume|continue|chalu)\b.*\b(song|music|video|gaana|gana|youtube|spotify|track)\b", low) or re.search(r"\b(song|music|video|gaana|gana|youtube|spotify)\b.*\b(resume|continue|chalu)\b", low):
+        return ParsedCommand(intent="media_control", pod_id=7, argument="resume_media", reply="Song aur video resume kar rahi hoon.")
     if re.search(r"\b(pause|stop automation|freeze)\b", low):
         return ParsedCommand(intent="pause", pod_id=6, reply="Pausing automation now.")
     if re.search(r"\b(resume|start automation|unpause)\b", low):

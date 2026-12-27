@@ -44,6 +44,15 @@ def test_hinglish_song_command_parsing():
     assert "trending hindi songs" in parsed.argument
 
 
+def test_pause_and_resume_media_parsing():
+    p = commands._rules_parse("pause song")
+    assert p is not None and p.intent == "media_control" and p.argument == "pause_media"
+    p2 = commands._rules_parse("gana roko")
+    assert p2 is not None and p2.intent == "media_control" and p2.argument == "pause_media"
+    r = commands._rules_parse("resume video")
+    assert r is not None and r.intent == "media_control" and r.argument == "resume_media"
+
+
 def test_command_api_endpoint(tmp_path):
     cfg = Settings(
         database_url=f"sqlite:///{tmp_path / 'cmd.db'}",

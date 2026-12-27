@@ -180,7 +180,29 @@ def media_control(action: str, *, run_fn=subprocess.run) -> dict[str, Any]:
         "unmute": "set volume without output muted",
         "vol_up": "set volume output volume ((output volume of (get volume settings)) + 15)",
         "vol_down": "set volume output volume ((output volume of (get volume settings)) - 15)",
-        "play_pause": 'tell application "Music" to playpause',
+        "play_pause": (
+            'if application "Spotify" is running then\n'
+            '  tell application "Spotify" to playpause\n'
+            'else if application "Music" is running then\n'
+            '  tell application "Music" to playpause\n'
+            'else\n'
+            '  tell application "System Events" to keystroke "k"\n'
+            'end if'
+        ),
+        "pause_media": (
+            'if application "Spotify" is running then tell application "Spotify" to pause\n'
+            'if application "Music" is running then tell application "Music" to pause\n'
+            'tell application "Google Chrome" to activate\n'
+            'delay 0.1\n'
+            'tell application "System Events" to keystroke "k"'
+        ),
+        "resume_media": (
+            'if application "Spotify" is running then tell application "Spotify" to play\n'
+            'if application "Music" is running then tell application "Music" to play\n'
+            'tell application "Google Chrome" to activate\n'
+            'delay 0.1\n'
+            'tell application "System Events" to keystroke "k"'
+        ),
     }
     script = scripts.get(act)
     if not script:
