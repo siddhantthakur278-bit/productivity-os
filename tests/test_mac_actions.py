@@ -275,3 +275,9 @@ def test_universal_app_ui_action():
     res_logi = mac_actions.app_ui_action("logi 3", "record", run_fn=fake_run)
     assert res_logi["ok"] is True
     assert res_logi["app"] == "Loggy3"
+    assert calls[-1][0][3:] == ["Loggy3", "loggy3-gui", "record"]
+
+    # Exact voice transcript reported in second screenshot
+    p5 = _rules_parse("open logi 3 and in app click start")
+    assert p5 is not None and p5.intent == "app_ui_action"
+    assert p5.argument == "logi 3|||start"

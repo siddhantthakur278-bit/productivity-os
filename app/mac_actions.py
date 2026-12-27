@@ -7,6 +7,7 @@ Security guarantees:
 """
 from pathlib import Path
 import platform
+import plistlib
 import re
 import subprocess
 from typing import Any
@@ -52,7 +53,32 @@ ALLOWED_APPS: dict[str, str] = {
 
 _SYSTEM_EVENTS_PROCESS: dict[str, str] = {
     "Visual Studio Code": "Code",
+    "Loggy3": "loggy3-gui",
 }
+
+
+def _resolve_process_name(app_name: str) -> str:
+    """Resolve the real macOS System Events process name for any .app bundle."""
+    if app_name in _SYSTEM_EVENTS_PROCESS:
+        return _SYSTEM_EVENTS_PROCESS[app_name]
+    app_dirs = (
+        Path("/Applications"),
+        Path("/System/Applications"),
+        Path("/System/Applications/Utilities"),
+        Path.home() / "Applications",
+    )
+    for directory in app_dirs:
+        bundle = directory / f"{app_name}.app"
+        plist_path = bundle / "Contents" / "Info.plist"
+        if plist_path.is_file():
+            try:
+                data = plistlib.loads(plist_path.read_bytes())
+                exe = data.get("CFBundleExecutable")
+                if isinstance(exe, str) and exe.strip():
+                    return exe.strip()
+            except Exception:
+                pass
+    return app_name
 
 
 def _find_installed_app(name: str) -> str | None:
@@ -672,7 +698,7 @@ def app_recording_action(app_name: str, action: str = "start", *, run_fn=subproc
         return {"ok": False, "error": "Action must be 'start' or 'stop'."}
 
     _run(["open", "-a", resolved], run_fn=run_fn)
-    proc_name = _SYSTEM_EVENTS_PROCESS.get(resolved, resolved)
+    proc_name = _resolve_process_name(resolved)
     if act == "start":
         targets = '{"start recording", "record", "start"}'
     else:
@@ -777,7 +803,7 @@ def app_ui_action(app_name: str, target_label: str, *, run_fn=subprocess.run) ->
         return {"ok": False, "error": f"No installed macOS app named '{cleaned_app}' found."}
 
     _run(["open", "-a", resolved], run_fn=run_fn)
-    proc_name = _SYSTEM_EVENTS_PROCESS.get(resolved, resolved)
+    proc_name = _resolve_process_name(resolved)
 
     script = (
         "on run argv\n"
@@ -785,41 +811,48 @@ def app_ui_action(app_name: str, target_label: str, *, run_fn=subprocess.run) ->
         "  set procName to item 2 of argv\n"
         "  set needle to item 3 of argv\n"
         "  tell application appName to activate\n"
-        "  delay 0.9\n"
         '  tell application "System Events"\n'
+        "    repeat 10 times\n"
+        "      if exists process procName then exit repeat\n"
+        "      delay 0.3\n"
+        "    end repeat\n"
         "    if not (exists process procName) then return \"NO_PROCESS\"\n"
         "    tell process procName\n"
-        "      -- 1. Check top-level window buttons, toolbars, groups, and split groups\n"
+        "      set frontmost to true\n"
+        "      repeat 10 times\n"
+        "        if (count of windows) > 0 then exit repeat\n"
+        "        delay 0.3\n"
+        "      end repeat\n"
+        "      -- 1. Search all buttons across every window (including nested groups/toolbars/webviews)\n"
         "      repeat with w in windows\n"
-        "        set containers to {w}\n"
         "        try\n"
-        "          set containers to containers & (every group of w)\n"
-        "        end try\n"
-        "        try\n"
-        "          set containers to containers & (every toolbar of w)\n"
-        "        end try\n"
-        "        try\n"
-        "          set containers to containers & (every splitter group of w)\n"
-        "        end try\n"
-        "        repeat with c in containers\n"
-        "          try\n"
-        "            repeat with b in (every button of c)\n"
-        "              set bn to \"\"\n"
-        "              try\n"
-        "                set bn to (name of b as text)\n"
-        "              end try\n"
-        "              if bn is \"\" or bn is \"missing value\" then\n"
+        "          set allItems to entire contents of w\n"
+        "          repeat with elem in allItems\n"
+        "            try\n"
+        "              set cls to (class of elem as text)\n"
+        "              if cls is \"button\" or cls is \"menu button\" then\n"
+        "                set bn to \"\"\n"
         "                try\n"
-        "                  set bn to (description of b as text)\n"
+        "                  set bn to (name of elem as text)\n"
         "                end try\n"
+        "                if bn is \"\" or bn is \"missing value\" then\n"
+        "                  try\n"
+        "                    set bn to (description of elem as text)\n"
+        "                  end try\n"
+        "                end if\n"
+        "                if bn is \"\" or bn is \"missing value\" then\n"
+        "                  try\n"
+        "                    set bn to (title of elem as text)\n"
+        "                  end try\n"
+        "                end if\n"
+        "                if bn is not \"\" and bn is not \"missing value\" and bn contains needle then\n"
+        "                  click elem\n"
+        '                  return "CLICKED:" & bn\n'
+        "                end if\n"
         "              end if\n"
-        "              if bn is not \"\" and bn is not \"missing value\" and bn contains needle then\n"
-        "                click b\n"
-        '                return "CLICKED:" & bn\n'
-        "              end if\n"
-        "            end repeat\n"
-        "          end try\n"
-        "        end repeat\n"
+        "            end try\n"
+        "          end repeat\n"
+        "        end try\n"
         "      end repeat\n"
         "      -- 2. Fallback: search menu bar items\n"
         "      try\n"

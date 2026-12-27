@@ -259,11 +259,11 @@ def _rules_parse(text: str) -> ParsedCommand | None:
         )
     # Universal app UI click/action (works for ANY installed macOS app)
     m_ui_open = re.search(
-        r"\b(?:open|launch)\s+([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?(?:\s+(?:on|in)\s+(?:my|this)\s+mac)?\s+(?:and|aur)\s+(?:click|press|tap|start|stop|hit)\s+(?:the\s+|on\s+)?(.+?)(?:\s+button|\s+in\s+it)?\s*$",
+        r"\b(?:open|launch)\s+([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?(?:\s+(?:on|in)\s+(?:my|this)\s+mac)?\s+(?:and|aur)\s+(?:in\s+(?:the\s+)?app\s+|inside\s+(?:it\s+)?|in\s+it\s+)?(?:click|press|tap|start|stop|hit)\s+(?:the\s+|on\s+)?(.+?)(?:\s+button|\s+in\s+it)?\s*$",
         raw,
         re.I,
     ) or re.search(
-        r"\b([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?(?:\s+(?:on|in)\s+(?:my|this)\s+mac)?\s+(?:kholo|khol\s+do)\s+(?:aur|and)\s+(.+?)\s+(?:pe\s+|par\s+)?(?:click|press|tap|start|stop|chalu|band)\s*(?:karo)?\s*$",
+        r"\b([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?(?:\s+(?:on|in)\s+(?:my|this)\s+mac)?\s+(?:kholo|khol\s+do)\s+(?:aur|and)\s+(?:app\s+me\s+|usme\s+)?(.+?)\s+(?:pe\s+|par\s+)?(?:click|press|tap|start|stop|chalu|band)\s*(?:karo)?\s*$",
         raw,
         re.I,
     )
