@@ -1,0 +1,24 @@
+from app import commands, memory, models as m
+from app.config import Settings
+
+
+def test_memory_remembers_favourite_song_and_daily_target(db, reg):
+    cfg = Settings(gemini_api_key="")
+    with db.session() as s:
+        r1 = commands.execute_command(s, cfg, reg, "my favourite song is Tum Hi Ho")
+        assert r1["intent"] == "remember_fact"
+        assert r1["executed"] is True
+
+        r2 = commands.execute_command(s, cfg, reg, "what is my favourite song")
+        assert r2["intent"] == "recall_fact"
+        assert "Tum Hi Ho" in r2["reply"]
+
+        r3 = commands.execute_command(s, cfg, reg, "today target is finish OS lab and 2 CF problems")
+        assert r3["intent"] == "add_daily_target"
+        assert r3["executed"] is True
+        assert s.query(m.UserTask).filter(m.UserTask.title.like("[Target]%")).count() == 1
+
+        ctx = memory.memory_context(s)
+        assert ctx["saved_facts"]["favourite song"] == "Tum Hi Ho"
+        assert "finish OS lab" in ctx["saved_facts"]["today_target"]
+        assert len(ctx["recent_conversation"]) == 6

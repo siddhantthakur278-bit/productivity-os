@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import approvals, mac_actions, models as m
+from . import approvals, mac_actions, memory, models as m
 from .config import Settings
 from .integrations.gmail import sync_gmail
 from .integrations.live_sync import sync_codeforces, sync_github
@@ -37,6 +37,9 @@ IntentName = Literal[
     "play_song",
     "web_search",
     "ask_ai",
+    "remember_fact",
+    "recall_fact",
+    "add_daily_target",
     "scroll",
     "media_control",
     "unknown",
@@ -55,6 +58,38 @@ def _rules_parse(text: str) -> ParsedCommand | None:
     low = raw.lower()
     if not low:
         return ParsedCommand(intent="unknown", pod_id=6, reply="Say a command like brief, pause, sync mail, or add task.")
+    # Memory: save personal preferences / facts
+    m_fav = re.match(
+        r"^(?:my\s+(?:favourite|favorite|fav)|mera\s+(?:favourite|favorite|fav))\s+([a-z0-9\s]{2,30}?)\s+(?:is|hai|=|:)\s*(.+)$",
+        raw,
+        re.I,
+    )
+    if m_fav:
+        k = f"favourite {m_fav.group(1).strip().lower()}"
+        v = m_fav.group(2).strip()[:200]
+        return ParsedCommand(intent="remember_fact", pod_id=9, argument=f"{k}|||{v}", reply=f"Yaad rakh liya! Tumhara {k} hai: {v}.")
+    m_rem = re.match(r"^(?:remember\s+that|yaad\s+rakhna(?:\s+ki)?|note\s+that)\s+(.+)$", raw, re.I)
+    if m_rem:
+        fact = m_rem.group(1).strip()[:200]
+        return ParsedCommand(intent="remember_fact", pod_id=9, argument=f"note|||{fact}", reply=f"Yaad rakh liya: {fact}.")
+    # Memory: recall personal preferences / facts
+    m_ask_fav = re.match(
+        r"^(?:what\s+(?:is|was)\s+my\s+(?:favourite|favorite|fav)|mera\s+(?:favourite|favorite|fav))\s+([a-z0-9\s]{2,30}?)(?:\s+kya\s+hai|\?)?$",
+        raw,
+        re.I,
+    )
+    if m_ask_fav:
+        k = f"favourite {m_ask_fav.group(1).strip().lower()}"
+        return ParsedCommand(intent="recall_fact", pod_id=9, argument=k, reply="")
+    # Daily targets / goals
+    m_tgt = re.match(
+        r"^(?:today(?:'s)?\s+(?:target|goal|plan)(?:\s+is)?|my\s+target(?:\s+today)?(?:\s+is)?|aaj\s+ka\s+target(?:\s+hai)?)\s*[:\-]?\s*(.+)$",
+        raw,
+        re.I,
+    )
+    if m_tgt:
+        target = m_tgt.group(1).strip()[:200]
+        return ParsedCommand(intent="add_daily_target", pod_id=2, argument=target, reply=f"Aaj ka target save kar liya: {target}.")
     if re.search(r"\b(pause|stop|band|rok|roko)\b.*\b(song|music|video|gaana|gana|youtube|spotify|track)\b", low) or re.search(r"\b(song|music|video|gaana|gana|youtube|spotify)\b.*\b(pause|stop|band|rok|roko)\b", low):
         return ParsedCommand(intent="media_control", pod_id=7, argument="pause_media", reply="Song aur video pause kar rahi hoon.")
     if re.search(r"\b(resume|continue|chalu)\b.*\b(song|music|video|gaana|gana|youtube|spotify|track)\b", low) or re.search(r"\b(song|music|video|gaana|gana|youtube|spotify)\b.*\b(resume|continue|chalu)\b", low):
@@ -159,7 +194,7 @@ def parse_command(s: Session, cfg: Settings, text: str) -> ParsedCommand:
                 "and reply in warm, friendly Hinglish (natural Roman Hindi mixed with English, max 240 chars) as that pod's lead agent. "
                 "Never pretend to execute shell commands, send emails, pay money, or delete without approval."
             ),
-            input_data={"command": text[:300]},
+            input_data={"command": text[:300], **memory.memory_context(s)},
             priority=2,
             max_tokens=180,
         )
@@ -295,6 +330,23 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
                     reply = f"{header}\n" + "\n".join(f"- {p['title']}: {p['url']}" for p in pages)
         elif pages:
             reply = f"{header}\n" + "\n".join(f"- {p['title']}: {p['url']}" for p in pages)
+    elif intent == "remember_fact" and "|||" in parsed.argument:
+        k, v = parsed.argument.split("|||", 1)
+        memory.save_fact(s, k, v)
+        executed = True
+        reply = f"Yaad rakh liya! {k}: {v}."
+    elif intent == "recall_fact" and parsed.argument:
+        hit = memory.find_fact(s, parsed.argument)
+        if hit:
+            executed = True
+            reply = f"Tumhara {hit[0]} hai: {hit[1]}."
+        else:
+            reply = f"Abhi tak tumne mujhe apna {parsed.argument} nahi bataya. Bata do, main yaad rakhungi!"
+    elif intent == "add_daily_target" and parsed.argument:
+        s.add(m.UserTask(title=f"[Target] {parsed.argument[:188]}", importance=5, effort=3))
+        memory.save_fact(s, "today_target", parsed.argument)
+        executed = True
+        reply = f"Aaj ka target save kar liya aur Tasks mein add kar diya: {parsed.argument}."
     elif intent == "ask_ai":
         gw = build_gateway(cfg)
         if gw.providers:
@@ -305,8 +357,12 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
                     s,
                     task="hud.answer",
                     schema=AnswerOut,
-                    prompt="Answer the user's request concisely and warmly in Hinglish (natural Roman Hindi mixed with English) as their personal productivity OS assistant.",
-                    input_data={"request": text[:400]},
+                    prompt=(
+                        "Answer the user's request concisely and warmly in Hinglish (natural Roman Hindi mixed with English) "
+                        "as their personal productivity OS assistant. Use `saved_facts` and `recent_conversation` to remember "
+                        "what the user told you earlier."
+                    ),
+                    input_data={"request": text[:400], **memory.memory_context(s)},
                     priority=2,
                     max_tokens=500,
                 )
@@ -322,6 +378,9 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
         res = mac_actions.media_control(parsed.argument)
         executed = bool(res.get("ok"))
         reply = res.get("reply") or res.get("error", reply)
+
+    memory.append_turn(s, "user", text, parsed.pod_id)
+    memory.append_turn(s, "agent", reply, parsed.pod_id)
 
     return {
         "intent": intent,
