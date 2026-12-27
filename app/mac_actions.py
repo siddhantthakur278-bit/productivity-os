@@ -750,3 +750,120 @@ def app_recording_action(app_name: str, action: str = "start", *, run_fn=subproc
             "Check Accessibility permission or click it in the app window."
         ),
     }
+
+
+def app_ui_action(app_name: str, target_label: str, *, run_fn=subprocess.run) -> dict[str, Any]:
+    """Open ANY installed macOS app and click a matching button/menu item via Accessibility.
+
+    Uses `on run argv` so neither the app name nor the target label is interpolated into AppleScript.
+    """
+    if not is_macos():
+        return {"ok": False, "error": "App UI automation is only available on your local Mac."}
+    cleaned_app = re.sub(r"\s+app$", "", app_name.strip(), flags=re.I)
+    label = target_label.strip()[:80]
+    if not label:
+        return {"ok": False, "error": "Please tell me which button or menu item to click."}
+    resolved = _find_installed_app(cleaned_app)
+    if not resolved:
+        return {"ok": False, "error": f"No installed macOS app named '{cleaned_app}' found."}
+
+    _run(["open", "-a", resolved], run_fn=run_fn)
+    proc_name = _SYSTEM_EVENTS_PROCESS.get(resolved, resolved)
+
+    script = (
+        "on run argv\n"
+        "  set appName to item 1 of argv\n"
+        "  set procName to item 2 of argv\n"
+        "  set needle to item 3 of argv\n"
+        "  tell application appName to activate\n"
+        "  delay 0.9\n"
+        '  tell application "System Events"\n'
+        "    if not (exists process procName) then return \"NO_PROCESS\"\n"
+        "    tell process procName\n"
+        "      -- 1. Check top-level window buttons, toolbars, groups, and split groups\n"
+        "      repeat with w in windows\n"
+        "        set containers to {w}\n"
+        "        try\n"
+        "          set containers to containers & (every group of w)\n"
+        "        end try\n"
+        "        try\n"
+        "          set containers to containers & (every toolbar of w)\n"
+        "        end try\n"
+        "        try\n"
+        "          set containers to containers & (every splitter group of w)\n"
+        "        end try\n"
+        "        repeat with c in containers\n"
+        "          try\n"
+        "            repeat with b in (every button of c)\n"
+        "              set bn to \"\"\n"
+        "              try\n"
+        "                set bn to (name of b as text)\n"
+        "              end try\n"
+        "              if bn is \"\" or bn is \"missing value\" then\n"
+        "                try\n"
+        "                  set bn to (description of b as text)\n"
+        "                end try\n"
+        "              end if\n"
+        "              if bn is not \"\" and bn is not \"missing value\" and bn contains needle then\n"
+        "                click b\n"
+        '                return "CLICKED:" & bn\n'
+        "              end if\n"
+        "            end repeat\n"
+        "          end try\n"
+        "        end repeat\n"
+        "      end repeat\n"
+        "      -- 2. Fallback: search menu bar items\n"
+        "      try\n"
+        "        repeat with mb in (every menu bar item of menu bar 1)\n"
+        "          repeat with mi in (every menu item of menu 1 of mb)\n"
+        "            set mn to \"\"\n"
+        "            try\n"
+        "              set mn to (name of mi as text)\n"
+        "            end try\n"
+        "            if mn is not \"\" and mn is not \"missing value\" and mn contains needle then\n"
+        "              click mi\n"
+        '              return "CLICKED_MENU:" & mn\n'
+        "            end if\n"
+        "          end repeat\n"
+        "        end repeat\n"
+        "      end try\n"
+        '      return "NOT_FOUND"\n'
+        "    end tell\n"
+        "  end tell\n"
+        "end run"
+    )
+    try:
+        proc = run_fn(
+            ["osascript", "-e", script, resolved, proc_name, label],
+            check=True,
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        out = (getattr(proc, "stdout", "") or "").strip()
+    except subprocess.CalledProcessError:
+        return {
+            "ok": False,
+            "app": resolved,
+            "error": (
+                f"Opened {resolved}, but clicking '{label}' needs Accessibility permission "
+                "(System Settings → Privacy & Security → Accessibility)."
+            ),
+        }
+    if out.startswith("CLICKED"):
+        clicked_name = out.split(":", 1)[1] if ":" in out else label
+        return {
+            "ok": True,
+            "app": resolved,
+            "clicked": clicked_name,
+            "reply": f"Opened {resolved} and clicked '{clicked_name}'.",
+        }
+    return {
+        "ok": False,
+        "app": resolved,
+        "error": (
+            f"Opened {resolved}, but could not find a button or menu item matching '{label}'. "
+            "Make sure Accessibility permission is enabled and the app exposes that control."
+        ),
+    }

@@ -228,3 +228,41 @@ def test_app_recording_loggy3():
     p2 = _rules_parse("loggy3 me recording band karo")
     assert p2 is not None and p2.intent == "app_recording"
     assert p2.argument == "loggy3|||stop"
+
+
+def test_universal_app_ui_action():
+    from types import SimpleNamespace
+    from app.commands import _rules_parse
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return SimpleNamespace(stdout="CLICKED:New Note")
+
+    if not mac_actions.is_macos():
+        return
+
+    res = mac_actions.app_ui_action("notes", "New Note", run_fn=fake_run)
+    assert res["ok"] is True
+    assert res["app"] == "Notes"
+    assert res["clicked"] == "New Note"
+    assert calls[0][0] == ["open", "-a", "Notes"]
+    assert calls[1][0][:2] == ["osascript", "-e"]
+    assert calls[1][0][3:] == ["Notes", "Notes", "New Note"]
+    assert calls[1][1]["shell"] is False
+
+    bad = mac_actions.app_ui_action("nonexistent_xyz_app", "Start", run_fn=fake_run)
+    assert bad["ok"] is False
+
+    p1 = _rules_parse("open notes app and click New Note button")
+    assert p1 is not None and p1.intent == "app_ui_action"
+    assert p1.argument == "notes|||New Note"
+
+    p2 = _rules_parse("click New Tab in brave")
+    assert p2 is not None and p2.intent == "app_ui_action"
+    assert p2.argument == "brave|||New Tab"
+
+    p3 = _rules_parse("notes kholo aur New Note pe click karo")
+    assert p3 is not None and p3.intent == "app_ui_action"
+    assert p3.argument == "notes|||New Note"

@@ -52,6 +52,7 @@ IntentName = Literal[
     "take_screenshot",
     "close_other_tabs",
     "app_recording",
+    "app_ui_action",
     "unknown",
 ]
 
@@ -256,6 +257,47 @@ def _rules_parse(text: str) -> ParsedCommand | None:
             argument=f"{app_target}|||{act}",
             reply=f"{act.title()}ing recording in {app_target}.",
         )
+    # Universal app UI click/action (works for ANY installed macOS app)
+    m_ui_open = re.search(
+        r"\b(?:open|launch)\s+([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s+(?:and|aur)\s+(?:click|press|tap|start|stop|hit)\s+(?:the\s+|on\s+)?(.+?)(?:\s+button|\s+in\s+it)?\s*$",
+        raw,
+        re.I,
+    ) or re.search(
+        r"\b([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s+(?:kholo|khol\s+do)\s+(?:aur|and)\s+(.+?)\s+(?:pe\s+|par\s+)?(?:click|press|tap|start|stop|chalu|band)\s*(?:karo)?\s*$",
+        raw,
+        re.I,
+    )
+    if m_ui_open:
+        app_target = m_ui_open.group(1).strip()
+        label = m_ui_open.group(2).strip(" ,.")[:80]
+        if app_target and label:
+            return ParsedCommand(
+                intent="app_ui_action",
+                pod_id=6,
+                argument=f"{app_target}|||{label}",
+                reply=f"Opening {app_target} and clicking {label}.",
+            )
+    m_ui_in = re.match(
+        r"^(?:click|press|tap)\s+(?:the\s+|on\s+)?(.+?)(?:\s+button)?\s+(?:in|inside|on)\s+([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s*$",
+        raw,
+        re.I,
+    ) or re.match(
+        r"^([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s+(?:me|mein|m)\s+(.+?)\s+(?:pe\s+|par\s+)?(?:click|press|tap)\s*karo\s*$",
+        raw,
+        re.I,
+    )
+    if m_ui_in:
+        if low.startswith(("click", "press", "tap")):
+            label, app_target = m_ui_in.group(1).strip(), m_ui_in.group(2).strip()
+        else:
+            app_target, label = m_ui_in.group(1).strip(), m_ui_in.group(2).strip()
+        if app_target and label:
+            return ParsedCommand(
+                intent="app_ui_action",
+                pod_id=6,
+                argument=f"{app_target}|||{label}",
+                reply=f"Clicking {label} in {app_target}.",
+            )
     m_open = re.match(r"^(?:open|launch)\s+(?:the\s+)?(?:website\s+|site\s+)?(.+)$", raw, re.I)
     if m_open:
         target = re.sub(r"\s+app$", "", m_open.group(1).strip(), flags=re.I)[:120]
@@ -393,7 +435,8 @@ def parse_command(s: Session, cfg: Settings, text: str) -> ParsedCommand:
                 "sync_gmail, select_pod, brief, status, open_app, open_website, split_view, open_folder_vscode, "
                 "open_chrome_profile, play_song, web_search, ask_ai, remember_fact, recall_fact, add_daily_target, "
                 "scroll, media_control, window_action, accessibility_action, editing_action, "
-                "read_clipboard, take_screenshot, close_other_tabs, app_recording, or unknown. "
+                "read_clipboard, take_screenshot, close_other_tabs, app_recording, app_ui_action, or unknown. "
+                "For app_ui_action (open any Mac app and click a button/menu item), format argument as `app_name|||button_label`. "
                 "For split_view, format argument strictly as `left_app|||right_app`. "
                 "For remember_fact, format argument strictly as `key|||value`. "
                 "For play_song, use `youtube:<song name>` (or `youtube:__FAVOURITE__` for the saved favourite song). "
@@ -636,6 +679,11 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
     elif intent == "app_recording" and "|||" in parsed.argument:
         app_target, act = parsed.argument.split("|||", 1)
         res = mac_actions.app_recording_action(app_target, act)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "app_ui_action" and "|||" in parsed.argument:
+        app_target, label = parsed.argument.split("|||", 1)
+        res = mac_actions.app_ui_action(app_target, label)
         executed = bool(res.get("ok"))
         reply = res.get("reply") or res.get("error", reply)
 
