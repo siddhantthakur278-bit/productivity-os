@@ -203,24 +203,20 @@ export function mount(root, adapter) {
     focused: { pitch: 0.00, rate: 0.02, label: "FOCUSED" },
     alert: { pitch: 0.06, rate: 0.05, label: "ALERT" },
   };
-  const NOVELTY_VOICES_RE = /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|eddy|flo|fred|good news|grandma|grandpa|hysterical|jester|junior|kathy|organ|pipe organ|princess|ralph|reed|rocko|sandy|shelley|superstar|trinoids|whisper|wobble|zarvox|eloquence)\b/i;
+  const NOVELTY_VOICES_RE = /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|eddy|flo|fred|good news|grandma|grandpa|hysterical|jester|junior|kathy|organ|pipe organ|princess|ralph|reed|rocko|sandy|shelley|superstar|trinoids|whisper|wobble|zarvox|eloquence|rishi|daniel|alex|oliver|arthur|aaron|gordon|thomas|lee|matthew|david|mark|george|james|martin|jacques|luca|diego|jorge|juan|carlos)\b/i;
   const PREFERRED_FEMALE_VOICES = [
-    "veena", "lekha", "heera", "google हिन्दी", "google english (india)",
-    "india", "samantha", "ava", "zoe", "allison", "serena", "karen", "moira",
-    "tessa", "kate", "fiona", "victoria", "martha", "google uk english female",
-    "google us english", "siri", "susan", "nicky",
+    "veena", "lekha", "heera", "google हिन्दी", "samantha", "ava", "zoe",
+    "allison", "serena", "karen", "moira", "tessa", "kate", "fiona",
+    "victoria", "martha", "google uk english female", "susan", "nicky", "siri",
   ];
   function pickHumanFemaleVoices() {
     const all = speechSynthesis.getVoices().filter((v) => v.lang && /^(en|hi)/i.test(v.lang) && !NOVELTY_VOICES_RE.test(v.name));
-    const indian = all.filter((v) => /^(en-in|hi-in)/i.test(v.lang));
-    const pool = indian.length ? indian : all;
     const preferred = [];
     for (const want of PREFERRED_FEMALE_VOICES) {
-      const match = pool.find((v) => v.name.toLowerCase().includes(want) && !preferred.includes(v));
+      const match = all.find((v) => v.name.toLowerCase().includes(want) && !preferred.includes(v));
       if (match) preferred.push(match);
     }
-    for (const v of indian) if (!preferred.includes(v)) preferred.push(v);
-    return preferred.length ? preferred : pool;
+    return preferred.length ? preferred : all;
   }
   function detectEmotion(text, intent = "") {
     const low = String(text || "").toLowerCase();
@@ -242,12 +238,16 @@ export function mount(root, adapter) {
       wakeRec = null;
     }
     const utt = new SpeechSynthesisUtterance(text);
-    utt.lang = "en-IN";
     const id = Math.max(1, Math.min(20, Number(podId) || 6));
     const emoKey = emotion || detectEmotion(text);
     const mod = EMOTION_MOD[emoKey] || EMOTION_MOD.friendly;
     const voices = pickHumanFemaleVoices();
-    if (voices.length) utt.voice = voices[(id - 1) % voices.length];
+    if (voices.length) {
+      utt.voice = voices[(id - 1) % voices.length];
+      utt.lang = utt.voice.lang || "en-IN";
+    } else {
+      utt.lang = "en-IN";
+    }
     // Warm, natural human pitch & rate range (avoids alien/robotic distortion)
     const basePitch = 1.02 + ((id % 4) * 0.03);
     const baseRate = 0.95 + ((id % 3) * 0.025);
