@@ -1,0 +1,114 @@
+"""Safe, strictly allowlisted local macOS desktop actions.
+
+Security guarantees:
+- Disabled automatically on non-macOS hosts (e.g., Render cloud server).
+- Never executes arbitrary shell strings (`shell=False` everywhere, strict allowlists).
+- Never accepts instructions from untrusted emails, web pages, or documents.
+"""
+import platform
+import subprocess
+from typing import Any
+from urllib.parse import quote_plus
+
+ALLOWED_APPS: dict[str, str] = {
+    "chrome": "Google Chrome",
+    "google chrome": "Google Chrome",
+    "safari": "Safari",
+    "finder": "Finder",
+    "notes": "Notes",
+    "vscode": "Visual Studio Code",
+    "vs code": "Visual Studio Code",
+    "code": "Visual Studio Code",
+    "terminal": "Terminal",
+    "spotify": "Spotify",
+    "music": "Music",
+    "apple music": "Music",
+    "calendar": "Calendar",
+    "reminders": "Reminders",
+    "calculator": "Calculator",
+    "settings": "System Settings",
+    "system settings": "System Settings",
+    "slack": "Slack",
+    "discord": "Discord",
+    "whatsapp": "WhatsApp",
+}
+
+
+def is_macos() -> bool:
+    return platform.system() == "Darwin"
+
+
+def _run(cmd: list[str], *, run_fn=subprocess.run) -> None:
+    run_fn(cmd, check=True, shell=False, timeout=10)
+
+
+def open_app(name: str, *, run_fn=subprocess.run) -> dict[str, Any]:
+    if not is_macos():
+        return {"ok": False, "error": "macOS desktop actions are only available on your local Mac."}
+    key = name.strip().lower()
+    app_name = ALLOWED_APPS.get(key)
+    if not app_name:
+        allowed = ", ".join(sorted(set(ALLOWED_APPS.values())))
+        return {"ok": False, "error": f"App '{name}' is not in the allowlist. Allowed: {allowed}"}
+    _run(["open", "-a", app_name], run_fn=run_fn)
+    return {"ok": True, "app": app_name, "reply": f"Opened {app_name}."}
+
+
+def open_chrome_profile(profile_dir: str, url: str = "https://www.google.com", *, run_fn=subprocess.run) -> dict[str, Any]:
+    if not is_macos():
+        return {"ok": False, "error": "macOS desktop actions are only available on your local Mac."}
+    safe_profile = profile_dir.strip() or "Default"
+    if not all(ch.isalnum() or ch in (" ", "-", "_") for ch in safe_profile):
+        return {"ok": False, "error": "Invalid Chrome profile name."}
+    if not url.startswith("https://"):
+        return {"ok": False, "error": "Only https:// URLs are permitted."}
+    _run(
+        ["open", "-na", "Google Chrome", "--args", f"--profile-directory={safe_profile}", url],
+        run_fn=run_fn,
+    )
+    return {"ok": True, "profile": safe_profile, "url": url, "reply": f"Opened Chrome profile {safe_profile}."}
+
+
+def play_song(query: str, *, service: str = "youtube", run_fn=subprocess.run) -> dict[str, Any]:
+    if not is_macos():
+        return {"ok": False, "error": "macOS desktop actions are only available on your local Mac."}
+    cleaned = query.strip()[:120]
+    if not cleaned:
+        return {"ok": False, "error": "Please tell me which song to play."}
+    encoded = quote_plus(cleaned)
+    if service == "spotify":
+        url = f"https://open.spotify.com/search/{encoded}"
+    else:
+        url = f"https://music.youtube.com/search?q={encoded}"
+    _run(["open", url], run_fn=run_fn)
+    return {"ok": True, "song": cleaned, "url": url, "reply": f"Searching and opening {cleaned} on {service.title()}."}
+
+
+def scroll(direction: str, *, run_fn=subprocess.run) -> dict[str, Any]:
+    if not is_macos():
+        return {"ok": False, "error": "macOS desktop actions are only available on your local Mac."}
+    d = direction.strip().lower()
+    if d not in ("up", "down"):
+        return {"ok": False, "error": "Direction must be 'up' or 'down'."}
+    key_code = 116 if d == "up" else 121  # Page Up / Page Down
+    script = f'tell application "System Events" to key code {key_code}'
+    _run(["osascript", "-e", script], run_fn=run_fn)
+    return {"ok": True, "direction": d, "reply": f"Scrolled {d}."}
+
+
+def media_control(action: str, *, run_fn=subprocess.run) -> dict[str, Any]:
+    if not is_macos():
+        return {"ok": False, "error": "macOS desktop actions are only available on your local Mac."}
+    act = action.strip().lower()
+    scripts = {
+        "mute": "set volume with output muted",
+        "unmute": "set volume without output muted",
+        "vol_up": "set volume output volume ((output volume of (get volume settings)) + 15)",
+        "vol_down": "set volume output volume ((output volume of (get volume settings)) - 15)",
+        "play_pause": 'tell application "Music" to playpause',
+    }
+    script = scripts.get(act)
+    if not script:
+        return {"ok": False, "error": f"Unknown media action '{action}'."}
+    _run(["osascript", "-e", script], run_fn=run_fn)
+    return {"ok": True, "action": act, "reply": f"Executed media control: {act.replace('_', ' ')}."}

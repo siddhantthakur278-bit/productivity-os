@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import approvals, models as m
+from . import approvals, mac_actions, models as m
 from .config import Settings
 from .integrations.gmail import sync_gmail
 from .integrations.live_sync import sync_codeforces, sync_github
@@ -31,6 +31,11 @@ IntentName = Literal[
     "select_pod",
     "brief",
     "status",
+    "open_app",
+    "open_chrome_profile",
+    "play_song",
+    "scroll",
+    "media_control",
     "unknown",
 ]
 
@@ -77,6 +82,31 @@ def _rules_parse(text: str) -> ParsedCommand | None:
             argument=target,
             reply=f"Delete requires your approval for: {target}.",
         )
+    m_play = re.match(r"^(?:play(?:\s+a)?\s+song|play)\s+(.+?)(?:\s+on\s+(spotify|youtube))?$", raw, re.I)
+    if m_play:
+        song = m_play.group(1).strip()[:120]
+        svc = (m_play.group(2) or "youtube").lower()
+        return ParsedCommand(intent="play_song", pod_id=7, argument=f"{svc}:{song}", reply=f"Playing {song}.")
+    m_prof = re.match(r"^open\s+(?:my\s+)?chrome\s+profile\s+(.+)$", raw, re.I)
+    if m_prof:
+        prof = m_prof.group(1).strip()[:60]
+        return ParsedCommand(intent="open_chrome_profile", pod_id=6, argument=prof, reply=f"Opening Chrome profile {prof}.")
+    m_open = re.match(r"^(?:open|launch)\s+(.+)$", raw, re.I)
+    if m_open:
+        app_name = m_open.group(1).strip()[:60]
+        return ParsedCommand(intent="open_app", pod_id=6, argument=app_name, reply=f"Opening {app_name}.")
+    m_scroll = re.match(r"^scroll\s+(up|down)$", low)
+    if m_scroll:
+        d = m_scroll.group(1)
+        return ParsedCommand(intent="scroll", pod_id=6, argument=d, reply=f"Scrolling {d}.")
+    if re.search(r"\b(mute\s+volume|mute)\b", low):
+        return ParsedCommand(intent="media_control", pod_id=7, argument="mute", reply="Muting volume.")
+    if re.search(r"\bunmute\b", low):
+        return ParsedCommand(intent="media_control", pod_id=7, argument="unmute", reply="Unmuting volume.")
+    if re.search(r"\bvolume\s+up\b", low):
+        return ParsedCommand(intent="media_control", pod_id=7, argument="vol_up", reply="Turning volume up.")
+    if re.search(r"\bvolume\s+down\b", low):
+        return ParsedCommand(intent="media_control", pod_id=7, argument="vol_down", reply="Turning volume down.")
     if re.search(r"\b(health|status|how are you|systems)\b", low):
         return ParsedCommand(intent="status", pod_id=6, reply="All core systems are online.")
     return None
@@ -176,6 +206,30 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
             reply = f"Gmail sync failed: {exc}"
     elif intent in ("select_pod", "brief", "status"):
         executed = True
+    elif intent == "open_app" and parsed.argument:
+        res = mac_actions.open_app(parsed.argument)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "open_chrome_profile" and parsed.argument:
+        res = mac_actions.open_chrome_profile(parsed.argument)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "play_song" and parsed.argument:
+        if ":" in parsed.argument and parsed.argument.split(":", 1)[0] in ("spotify", "youtube"):
+            svc, song = parsed.argument.split(":", 1)
+        else:
+            svc, song = "youtube", parsed.argument
+        res = mac_actions.play_song(song, service=svc)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "scroll" and parsed.argument:
+        res = mac_actions.scroll(parsed.argument)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "media_control" and parsed.argument:
+        res = mac_actions.media_control(parsed.argument)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
 
     return {
         "intent": intent,
