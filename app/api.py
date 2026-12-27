@@ -10,7 +10,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from . import approvals, briefings, events, llm, models as m, notifications, queue
+from . import approvals, briefings, commands, events, llm, models as m, notifications, queue
 from .llm import BudgetExceededError, ProviderUnavailableError, build_gateway
 from .schemas import EventType, NewEvent
 from .security import wrap_untrusted
@@ -76,6 +76,10 @@ class Decision(In):
 
 class Pause(In):
     paused: bool
+
+
+class CommandIn(In):
+    text: str = Field(min_length=1, max_length=400)
 
 
 def row(obj) -> dict:
@@ -300,6 +304,11 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
             "Productivity OS outbound notifications are connected.",
             priority="normal",
         )
+
+    @app.post("/command", dependencies=guard)
+    def run_command(body: CommandIn):
+        with db.session() as s:
+            return commands.execute_command(s, cfg, reg, body.text)
 
     @app.post("/sync/github", dependencies=guard)
     def run_github_sync():

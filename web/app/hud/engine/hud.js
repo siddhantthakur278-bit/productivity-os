@@ -112,6 +112,8 @@ export function mount(root, adapter) {
     el("button", { text: "Stop voice", onclick: hush }),
     el("button", { text: "Theme", onclick: theme }),
     pauseBtn);
+  const micBtn = el("button", { type: "button", text: "Mic", title: "Speak a voice command" });
+  const enrollBtn = el("button", { type: "button", text: "Enroll", title: "Save local wake-phrase & pitch check (not biometric security)" });
   const frame = el("div", { class: "frame" },
     el("header", { class: "top panel" }, el("h1", { text: "PRODUCTIVITY//OS" }),
       adapter.demo ? el("span", { class: "tag warn", text: "DEMO DATA" }) : null, status, syncBtns),
@@ -119,6 +121,7 @@ export function mount(root, adapter) {
     el("div", { class: "mid col" }, orbit, detail.box, briefingsPanel.box),
     el("div", { class: "right col" }, schedule.box, tasks.box, events.box),
     el("div", { class: "cmd panel" }, form, reply));
+  form.append(micBtn, enrollBtn);
   root.replaceChildren(rain, frame);
 
   // ---- actions
@@ -148,7 +151,19 @@ export function mount(root, adapter) {
     try { localStorage.setItem("hud-theme", root.dataset.theme); } catch { /* preference only */ }
   }
 
-  // ---- voice: browser speech, built from the data by plain rules (no model call)
+  // ---- voice: 20 distinct agent voice profiles (single active speaker)
+  function speakAs(podId, text) {
+    if (!("speechSynthesis" in window) || !text) return;
+    hush();
+    const utt = new SpeechSynthesisUtterance(text);
+    const id = Math.max(1, Math.min(20, Number(podId) || 6));
+    const voices = speechSynthesis.getVoices().filter((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
+    if (voices.length) utt.voice = voices[(id - 1) % voices.length];
+    // Distinct pitch & rate per pod (bounded to natural speech ranges)
+    utt.pitch = Number((0.78 + ((id * 7) % 10) * 0.055).toFixed(2));
+    utt.rate = Number((0.90 + ((id * 3) % 7) * 0.045).toFixed(2));
+    speechSynthesis.speak(utt);
+  }
   function briefingText() {
     const low = (data.attendance?.courses || []).filter((c) => c.low);
     const next = data.schedule[0];
@@ -164,15 +179,128 @@ export function mount(root, adapter) {
     if (!data) return;
     const text = briefingText();
     reply.textContent = text;
-    if (!("speechSynthesis" in window)) return;
-    hush();
-    speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+    speakAs(selected || 7, text);
   }
   function hush() { if ("speechSynthesis" in window) speechSynthesis.cancel(); }
 
+  // Local acoustic voice-check helper (zero audio upload; NOT cryptographic biometric auth)
+  const PROFILE_KEY = "hud-voice-profile-v1";
+  const getVoiceProfile = () => {
+    try { return JSON.parse(localStorage.getItem(PROFILE_KEY) || "null"); } catch { return null; }
+  };
+  async function sampleVoicePitch(ms = 1200) {
+    if (!navigator.mediaDevices?.getUserMedia) return null;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    src.connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    const readings = [];
+    const end = performance.now() + ms;
+    while (performance.now() < end) {
+      analyser.getFloatTimeDomainData(buf);
+      let rms = 0;
+      for (let i = 0; i < buf.length; i++) rms += buf[i] * buf[i];
+      rms = Math.sqrt(rms / buf.length);
+      if (rms > 0.02) {
+        let crossings = 0;
+        for (let i = 1; i < buf.length; i++) if ((buf[i - 1] >= 0) !== (buf[i] >= 0)) crossings++;
+        readings.push(crossings * (ctx.sampleRate / (2 * buf.length)));
+      }
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    stream.getTracks().forEach((t) => t.stop());
+    await ctx.close();
+    if (!readings.length) return null;
+    readings.sort((a, b) => a - b);
+    return readings[Math.floor(readings.length / 2)];
+  }
+  enrollBtn.addEventListener("click", async () => {
+    const existing = getVoiceProfile();
+    if (existing) {
+      try { localStorage.removeItem(PROFILE_KEY); } catch { /* ignore */ }
+      enrollBtn.textContent = "Enroll";
+      reply.textContent = "Local voice profile cleared.";
+      return;
+    }
+    reply.textContent = "Speak naturally for ~1.5s to record local pitch profile (not biometric security)...";
+    enrollBtn.disabled = true;
+    try {
+      const zcr = await sampleVoicePitch(1500);
+      if (zcr === null) {
+        reply.textContent = "Could not detect speech energy. Check microphone permission and retry.";
+      } else {
+        try { localStorage.setItem(PROFILE_KEY, JSON.stringify({ zcr, tolerance: 0.45 })); } catch { /* ignore */ }
+        enrollBtn.textContent = "Clear Voice";
+        reply.textContent = `Local acoustic check saved (ref ${Math.round(zcr)} Hz). Note: lightweight filter, not cryptographic auth.`;
+      }
+    } catch (e) { reply.textContent = `Mic error: ${e.message}`; }
+    enrollBtn.disabled = false;
+  });
+  if (getVoiceProfile()) enrollBtn.textContent = "Clear Voice";
+
+  async function submitNaturalCommand(rawText) {
+    const trimmed = rawText.trim();
+    if (!trimmed) return;
+    if (adapter.runCommand) {
+      try {
+        const res = await adapter.runCommand(trimmed);
+        if (res.pod_id && PODS.some((p) => p.id === res.pod_id)) select(res.pod_id);
+        reply.textContent = `[Pod ${res.pod_id}] ${res.reply}`;
+        speakAs(res.pod_id, res.reply);
+        if (res.intent === "brief") brief();
+        await refresh();
+      } catch (e) {
+        reply.textContent = `Failed: ${e.message}`;
+      }
+      return;
+    }
+    reply.textContent = "Commands: brief, add <task>, course <code> <name>, sync gh, sync cf, pause, resume, pod <1-20>, theme.";
+  }
+
+  micBtn.addEventListener("click", async () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { reply.textContent = "Speech recognition is unavailable in this browser. Use Safari or Chrome."; return; }
+    const profile = getVoiceProfile();
+    micBtn.disabled = true;
+    micBtn.textContent = "Listening…";
+    try {
+      const pitchPromise = profile ? sampleVoicePitch(900).catch(() => null) : Promise.resolve(null);
+      const rec = new SR();
+      rec.lang = "en-IN";
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = async (ev) => {
+        const transcript = ev.results[0][0].transcript;
+        if (profile) {
+          const sample = await pitchPromise;
+          if (sample !== null) {
+            const diff = Math.abs(sample - profile.zcr) / Math.max(1, profile.zcr);
+            if (diff > profile.tolerance) {
+              reply.textContent = `Voice mismatch (local acoustic check blocked command: "${transcript}").`;
+              return;
+            }
+          }
+        }
+        input.value = transcript;
+        await submitNaturalCommand(transcript);
+      };
+      rec.onerror = (ev) => { reply.textContent = `Voice error: ${ev.error}`; };
+      rec.onend = () => { micBtn.disabled = false; micBtn.textContent = "Mic"; };
+      rec.start();
+    } catch (e) {
+      reply.textContent = `Mic error: ${e.message}`;
+      micBtn.disabled = false;
+      micBtn.textContent = "Mic";
+    }
+  });
+
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const [cmd, ...rest] = input.value.trim().split(/\s+/);
+    const raw = input.value.trim();
+    const [cmd, ...rest] = raw.split(/\s+/);
     const arg = rest.join(" ");
     input.value = "";
     if (cmd === "brief") brief();
@@ -185,8 +313,11 @@ export function mount(root, adapter) {
       act(adapter.syncGithub(), "GitHub sync completed");
     } else if (cmd === "sync" && arg === "cf" && adapter.syncCodeforces) {
       act(adapter.syncCodeforces(), "Codeforces sync completed");
-    } else if (cmd === "pod" && PODS.some((p) => p.id === Number(arg))) select(Number(arg));
-    else reply.textContent = "Commands: brief, add <task>, course <code> <name>, sync gh, sync cf, pause, resume, pod <1-20>, theme.";
+    } else if (cmd === "pod" && PODS.some((p) => p.id === Number(arg))) {
+      const pid = Number(arg);
+      select(pid);
+      speakAs(pid, `Pod ${pid}, ${PODS.find((p) => p.id === pid).name}, online.`);
+    } else submitNaturalCommand(raw);
   });
   const keys = (ev) => {
     const typing = document.activeElement && ["INPUT", "TEXTAREA"].includes(document.activeElement.tagName);

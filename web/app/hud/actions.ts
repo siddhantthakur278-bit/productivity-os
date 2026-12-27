@@ -44,6 +44,9 @@ export async function syncGmail() {
 export async function classifyEmails() {
   return post("/llm/classify-emails");
 }
+export async function runCommand(text: string) {
+  return post("/command", { text });
+}
 export async function addCourse(code: string, name: string, requiredPercent = 75) {
   return post("/courses", { code, name, required_percent: requiredPercent });
 }
