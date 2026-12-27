@@ -34,9 +34,10 @@ def make_due(db):
         s.execute(update(m.Job).values(run_after=utcnow() - timedelta(seconds=1)))
 
 
-def test_fifteen_agents_registered(db, reg):
-    assert reg.agent_count == 15
-    assert count(db, m.Agent) == 15 and count(db, m.Pod) == 3
+def test_agents_and_pods_registered(db, reg):
+    assert len(reg.helpers) == 4 * len(reg.leads)
+    assert reg.agent_count == len(reg.leads) + len(reg.helpers)
+    assert count(db, m.Agent) == reg.agent_count and count(db, m.Pod) == len(reg.leads)
 
 
 def test_enqueue_is_idempotent(db):
