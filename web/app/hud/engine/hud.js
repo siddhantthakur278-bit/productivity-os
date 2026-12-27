@@ -397,57 +397,89 @@ export function mount(root, adapter) {
   }
   micBtn.addEventListener("click", () => startListening(false));
 
-  // Hands-free wake-word mode ("hey os ...", "hey buddy ...", "computer ...")
+  // Hands-free continuous voice listener (shows live heard text, avoids double-mic collision)
   const WAKE_KEY = "hud-wake-enabled";
-  const WAKE_RE = /\b(?:hey\s+os|hey\s+jarvis|hey\s+buddy|ok\s+os|computer)\b[\s,:]*(.*)$/i;
-  let wakeActive = false, wakeRec = null;
+  const WAKE_RE = /\b(?:hey\s+os|hey\s+jarvis|hey\s+buddy|ok\s+os|hello\s+os|computer)\b[\s,:]*(.*)$/i;
+  const DIRECT_CMD_RE = /^(?:open|launch|play|search|google|web\s+search|go\s+to|add|remind|create|delete|remove|sync|check|fetch|brief|briefing|summary|status|health|pause|resume|scroll|mute|unmute|volume|pod|kya|batao|kholo|chalao|band|chalu|hello|hi|hey)\b/i;
+  let wakeActive = false, wakeRec = null, wakeRestartTimer = null;
   function stopWake() {
     wakeActive = false;
+    if (wakeRestartTimer) { clearTimeout(wakeRestartTimer); wakeRestartTimer = null; }
     try { localStorage.setItem(WAKE_KEY, "0"); } catch { /* ignore */ }
     wakeBtn.textContent = "Wake: OFF";
     if (wakeRec) { try { wakeRec.stop(); } catch { /* ignore */ } wakeRec = null; }
   }
   function startWake() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { reply.textContent = "Wake word needs Chrome or Safari Web Speech API."; return; }
+    if (!SR) { reply.textContent = "Voice recognition requires Chrome or Safari."; return; }
+    if (wakeRec) { try { wakeRec.stop(); } catch { /* ignore */ } wakeRec = null; }
+    if (wakeRestartTimer) { clearTimeout(wakeRestartTimer); wakeRestartTimer = null; }
     wakeActive = true;
     try { localStorage.setItem(WAKE_KEY, "1"); } catch { /* ignore */ }
     wakeBtn.textContent = "Wake: ON";
     const rec = new SR();
     rec.lang = "en-IN";
     rec.continuous = true;
-    rec.interimResults = false;
+    rec.interimResults = true;
     rec.onresult = async (ev) => {
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const chunk = (ev.results[i][0]?.transcript || "").trim();
+        if ("speechSynthesis" in window && speechSynthesis.speaking) continue;
+        const res = ev.results[i];
+        const chunk = (res[0]?.transcript || "").trim();
+        if (!chunk) continue;
+        if (!res.isFinal) {
+          reply.textContent = `Listening: "${chunk}"`;
+          continue;
+        }
         const m = chunk.match(WAKE_RE);
-        if (!m) continue;
-        const cmd = (m[1] || "").trim();
-        if (!cmd) {
-          speakAs(6, "Haan bolo, main sun rahi hoon.", () => startListening(true), "friendly");
+        if (m) {
+          const cmd = (m[1] || "").trim();
+          if (!cmd) {
+            speakAs(6, "Haan bolo, main sun rahi hoon.", undefined, "friendly");
+            reply.textContent = "Haan bolo, main sun rahi hoon.";
+          } else {
+            input.value = cmd;
+            await submitNaturalCommand(cmd);
+          }
+        } else if (DIRECT_CMD_RE.test(chunk) || chunk.split(/\s+/).length >= 3) {
+          input.value = chunk;
+          await submitNaturalCommand(chunk);
         } else {
-          input.value = cmd;
-          await submitNaturalCommand(cmd);
+          reply.textContent = `Heard: "${chunk}" (say a command or start with "Hey OS")`;
         }
       }
     };
     rec.onerror = (ev) => {
       if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
         stopWake();
-        reply.textContent = "Microphone permission blocked. Allow mic access in browser settings and click Wake again.";
+        reply.textContent = "Mic permission blocked! Click the lock/mic icon in your browser address bar, allow Microphone, then click Wake: OFF.";
+      } else if (ev.error === "audio-capture") {
+        stopWake();
+        reply.textContent = "No microphone detected. Check Mac System Settings → Sound → Input.";
+      } else if (ev.error !== "no-speech" && ev.error !== "aborted") {
+        reply.textContent = `Voice status: ${ev.error}`;
       }
     };
     rec.onend = () => {
+      wakeRec = null;
       if (wakeActive && alive) {
-        timers.push(setTimeout(() => { if (wakeActive && alive) startWake(); }, 400));
+        wakeRestartTimer = setTimeout(() => { if (wakeActive && alive) startWake(); }, 500);
       }
     };
     wakeRec = rec;
-    try { rec.start(); reply.textContent = "Hands-free wake word ON. Say 'Hey OS ...' anytime."; }
-    catch (e) { stopWake(); reply.textContent = `Wake error: ${e.message}`; }
+    try {
+      rec.start();
+      reply.textContent = "Listening live (Wake: ON). Bol kar command do — jaise 'open chrome' ya 'Hey OS ...'.";
+    } catch (e) {
+      wakeRec = null;
+      reply.textContent = `Click anywhere or click Wake to start mic (${e.message}).`;
+    }
   }
   wakeBtn.addEventListener("click", () => (wakeActive ? stopWake() : startWake()));
-  cleanups.push(() => { if (wakeRec) { try { wakeRec.stop(); } catch { /* ignore */ } } });
+  cleanups.push(() => {
+    if (wakeRestartTimer) clearTimeout(wakeRestartTimer);
+    if (wakeRec) { try { wakeRec.stop(); } catch { /* ignore */ } }
+  });
 
   // Auto-resume Wake mode on reload (default ON in interactive mode once mic permission is granted)
   let wakePref = "1";
@@ -477,7 +509,7 @@ export function mount(root, adapter) {
     saveLogTurn("agent", 6, msg);
     if (!historyBox.hasAttribute("hidden")) renderHistory();
     speakAs(6, msg, () => {
-      if (alive) startListening(true);
+      if (alive && !wakeActive && wakePref !== "0") startWake();
     });
   }
 
