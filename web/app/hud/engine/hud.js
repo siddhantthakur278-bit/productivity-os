@@ -99,6 +99,15 @@ export function mount(root, adapter) {
       } catch (e) { reply.textContent = `Failed: ${e.message}`; }
       ev.target.disabled = false;
     } }) : null,
+    adapter.classifyEmails ? el("button", { text: "Classify", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await adapter.classifyEmails();
+        reply.textContent = `Gemini classified ${r.classified} email(s), emitted ${r.events_emitted} event(s).`;
+        await refresh();
+      } catch (e) { reply.textContent = `Failed: ${e.message}`; }
+      ev.target.disabled = false;
+    } }) : null,
     el("button", { text: "Brief me", onclick: brief }),
     el("button", { text: "Stop voice", onclick: hush }),
     el("button", { text: "Theme", onclick: theme }),
