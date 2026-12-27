@@ -5,6 +5,7 @@ Security guarantees:
 - Never executes arbitrary shell strings (`shell=False` everywhere, strict allowlists).
 - Never accepts instructions from untrusted emails, web pages, or documents.
 """
+from pathlib import Path
 import platform
 import subprocess
 from typing import Any
@@ -34,6 +35,31 @@ ALLOWED_APPS: dict[str, str] = {
 }
 
 
+def _find_installed_app(name: str) -> str | None:
+    """Resolve an app name to an alias or an actual installed .app bundle in macOS app dirs."""
+    key = name.strip().lower()
+    if not key:
+        return None
+    if key in ALLOWED_APPS:
+        return ALLOWED_APPS[key]
+    cleaned = key.removesuffix(".app").strip()
+    if not cleaned or any(ch in cleaned for ch in ("/", "\\", "..")):
+        return None
+    app_dirs = (
+        Path("/Applications"),
+        Path("/System/Applications"),
+        Path("/System/Applications/Utilities"),
+        Path.home() / "Applications",
+    )
+    for directory in app_dirs:
+        if not directory.is_dir():
+            continue
+        for entry in directory.iterdir():
+            if entry.suffix == ".app" and entry.stem.lower() == cleaned:
+                return entry.stem
+    return None
+
+
 def is_macos() -> bool:
     return platform.system() == "Darwin"
 
@@ -45,11 +71,9 @@ def _run(cmd: list[str], *, run_fn=subprocess.run) -> None:
 def open_app(name: str, *, run_fn=subprocess.run) -> dict[str, Any]:
     if not is_macos():
         return {"ok": False, "error": "macOS desktop actions are only available on your local Mac."}
-    key = name.strip().lower()
-    app_name = ALLOWED_APPS.get(key)
+    app_name = _find_installed_app(name)
     if not app_name:
-        allowed = ", ".join(sorted(set(ALLOWED_APPS.values())))
-        return {"ok": False, "error": f"App '{name}' is not in the allowlist. Allowed: {allowed}"}
+        return {"ok": False, "error": f"No installed macOS app named '{name}' found."}
     _run(["open", "-a", app_name], run_fn=run_fn)
     return {"ok": True, "app": app_name, "reply": f"Opened {app_name}."}
 
