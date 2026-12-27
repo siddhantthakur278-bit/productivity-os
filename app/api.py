@@ -1,15 +1,26 @@
 import hmac
+import html
 from datetime import date
 from typing import Annotated
 
 import psutil
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from . import approvals, briefings, events, llm, models as m, queue
 from .integrations import IntegrationError
+from .integrations.gmail import (
+    GMAIL_READONLY_SCOPE,
+    build_auth_url,
+    exchange_code_for_tokens,
+    gmail_status,
+    make_oauth_state,
+    sync_gmail,
+    verify_oauth_state,
+)
 from .integrations.live_sync import sync_codeforces, sync_github
 from .config import Settings
 from .db import Database, utcnow
@@ -200,6 +211,59 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         try:
             with db.session() as s:
                 return sync_codeforces(s, cfg)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        except IntegrationError as exc:
+            raise HTTPException(502, str(exc))
+
+    @app.get("/oauth/google/start", dependencies=guard)
+    def google_oauth_start():
+        try:
+            state = make_oauth_state(cfg.api_token)
+            url = build_auth_url(cfg.google_client_id, cfg.google_redirect_uri, state)
+            return {"auth_url": url, "redirect_uri": cfg.google_redirect_uri, "scope": GMAIL_READONLY_SCOPE}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.get("/oauth/google/callback", response_class=HTMLResponse)
+    def google_oauth_callback(code: str = "", state: str = "", error: str = ""):
+        if error:
+            return HTMLResponse(f"<h3>Google OAuth cancelled: {html.escape(error)}</h3>", status_code=400)
+        if not verify_oauth_state(cfg.api_token, state):
+            return HTMLResponse("<h3>Invalid OAuth state (CSRF check failed).</h3>", status_code=400)
+        if not code:
+            return HTMLResponse("<h3>Missing authorization code.</h3>", status_code=400)
+        try:
+            tokens = exchange_code_for_tokens(
+                cfg.google_client_id, cfg.google_client_secret, code, cfg.google_redirect_uri
+            )
+        except (ValueError, IntegrationError) as exc:
+            return HTMLResponse(f"<h3>OAuth token exchange failed: {html.escape(str(exc))}</h3>", status_code=502)
+
+        refresh = tokens.get("refresh_token", "")
+        if not refresh:
+            return HTMLResponse(
+                "<h3>Connected, but Google did not return a refresh_token.</h3>"
+                "<p>Revoke existing access in your Google Account permissions and retry /oauth/google/start.</p>",
+                status_code=200,
+            )
+        safe_rt = html.escape(str(refresh))
+        return HTMLResponse(
+            "<h3>Gmail read-only OAuth connected</h3>"
+            "<p>Add this line to your local <code>.env</code> and restart the API (never commit it):</p>"
+            f"<pre>GOOGLE_REFRESH_TOKEN={safe_rt}</pre>",
+            status_code=200,
+        )
+
+    @app.get("/sync/gmail/status", dependencies=guard)
+    def get_gmail_status():
+        return gmail_status(cfg)
+
+    @app.post("/sync/gmail", dependencies=guard)
+    def run_gmail_sync(max_results: int = 20):
+        try:
+            with db.session() as s:
+                return sync_gmail(s, cfg, reg, max_results=max_results)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         except IntegrationError as exc:

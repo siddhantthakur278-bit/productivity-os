@@ -25,6 +25,10 @@ class Settings:
     codeforces_handle: str = field(default_factory=lambda: os.environ.get("CODEFORCES_HANDLE", ""))
     google_client_id: str = field(default_factory=lambda: os.environ.get("GOOGLE_CLIENT_ID", ""))
     google_client_secret: str = field(default_factory=lambda: os.environ.get("GOOGLE_CLIENT_SECRET", ""))
+    google_refresh_token: str = field(default_factory=lambda: os.environ.get("GOOGLE_REFRESH_TOKEN", ""))
+    google_redirect_uri: str = field(
+        default_factory=lambda: os.environ.get("GOOGLE_REDIRECT_URI", "http://127.0.0.1:8000/oauth/google/callback")
+    )
 
 
 settings = Settings()
