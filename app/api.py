@@ -10,7 +10,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from . import approvals, briefings, commands, events, llm, models as m, notifications, queue
+from . import approvals, briefings, commands, events, llm, memory, models as m, notifications, queue
 from .llm import BudgetExceededError, ProviderUnavailableError, build_gateway
 from .schemas import EventType, NewEvent
 from .security import wrap_untrusted
@@ -309,6 +309,14 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     def run_command(body: CommandIn):
         with db.session() as s:
             return commands.execute_command(s, cfg, reg, body.text)
+
+    @app.get("/memory", dependencies=guard)
+    def get_memory(limit: int = 30):
+        with db.session() as s:
+            return {
+                "facts": memory.get_facts(s),
+                "conversation": memory.get_recent_turns(s, limit=max(1, min(limit, 100))),
+            }
 
     @app.post("/sync/github", dependencies=guard)
     def run_github_sync():

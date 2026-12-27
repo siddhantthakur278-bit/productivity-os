@@ -14,8 +14,8 @@ from .db import utcnow
 
 FACTS_KEY = "user_memory_facts"
 LOG_KEY = "user_conversation_log"
-MAX_FACTS = 50
-MAX_LOG = 30
+MAX_FACTS = 100
+MAX_LOG = 100
 
 
 def _get_pref(s: Session, key: str, default: Any) -> Any:
@@ -81,6 +81,6 @@ def memory_context(s: Session) -> dict[str, Any]:
         "saved_facts": get_facts(s),
         "recent_conversation": [
             {"role": t.get("role"), "text": t.get("text")}
-            for t in get_recent_turns(s, limit=8)
+            for t in get_recent_turns(s, limit=12)
         ],
     }

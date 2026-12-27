@@ -189,14 +189,20 @@ def parse_command(s: Session, cfg: Settings, text: str) -> ParsedCommand:
             task="hud.command",
             schema=ParsedCommand,
             prompt=(
+                "You are the central brain for a 20-Pod / 100-agent personal productivity OS. "
+                "Think step-by-step using `saved_facts` and `recent_conversation` to resolve references "
+                "(like 'my favourite song', 'that task', 'what I just said', or 'today's target'). "
                 "Map the user's request to one allowlisted intent: "
                 "add_task, request_delete_task, pause, resume, sync_github, sync_codeforces, "
                 "sync_gmail, select_pod, brief, status, open_app, open_chrome_profile, "
-                "play_song, web_search, ask_ai, scroll, media_control, or unknown. "
-                "Use web_search when the user wants to search the web/browser. "
-                "Use ask_ai when the user asks a general question, wants ideas, explanations, or drafts. "
-                "Set pod_id (1-20) to the relevant domain pod, argument to the query/task/app/pod, "
-                "and reply in warm, friendly Hinglish (natural Roman Hindi mixed with English, max 240 chars) as that pod's lead agent. "
+                "play_song, web_search, ask_ai, remember_fact, recall_fact, add_daily_target, "
+                "scroll, media_control, or unknown. "
+                "For remember_fact, format argument strictly as `key|||value`. "
+                "For play_song, use `youtube:<song name>` (or `youtube:__FAVOURITE__` for the saved favourite song). "
+                "For media_control, use `pause_media`, `resume_media`, `mute`, `unmute`, `vol_up`, or `vol_down`. "
+                "Use web_search when the user wants to search/read web pages. "
+                "Use ask_ai when answering general questions, reasoning, ideas, or follow-ups from conversation history. "
+                "Set pod_id (1-20) to the relevant domain pod, and reply in warm, friendly Hinglish (max 240 chars). "
                 "Never pretend to execute shell commands, send emails, pay money, or delete without approval."
             ),
             input_data={"command": text[:300], **memory.memory_context(s)},
