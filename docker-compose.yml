@@ -1,0 +1,40 @@
+x-app: &app
+  build: .
+  image: productivity-os:local
+  environment:
+    DATABASE_URL: postgresql+psycopg://pos:${POSTGRES_PASSWORD:?set in .env}@db:5432/pos
+    API_TOKEN: ${API_TOKEN:?set in .env}
+    TIMEZONE: ${TIMEZONE:-Asia/Kolkata}
+    WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: pos, POSTGRES_DB: pos, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set in .env}" }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5433:5432"]  # for host-side backups only
+    mem_limit: 512m
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U pos"], interval: 5s, retries: 10 }
+  migrate:
+    <<: *app
+    command: sh -c "alembic upgrade head && python -m app init"
+    depends_on: { db: { condition: service_healthy } }
+  api:
+    <<: *app
+    command: python -m app api 0.0.0.0
+    restart: unless-stopped
+    mem_limit: 384m
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+  worker:
+    <<: *app
+    restart: unless-stopped
+    mem_limit: 512m
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+volumes: { pgdata: {} }
