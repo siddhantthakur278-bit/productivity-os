@@ -76,10 +76,12 @@ export function mount(root, adapter) {
   const form = el("form", {}, input, el("button", { type: "submit", text: "Run" }));
   const rain = el("canvas", { class: "rain", "aria-hidden": "true" });
   const micBtn = el("button", { type: "button", text: "Mic", title: "Speak a voice command" });
+  const wakeBtn = el("button", { type: "button", text: "Wake: OFF", title: "Hands-free wake word: say 'hey os ...' (one click to allow mic)" });
   const enrollBtn = el("button", { type: "button", text: "Enroll", title: "Save local pitch check (not biometric security)" });
   const logBtn = el("button", { type: "button", text: "History", title: "Show saved voice/command conversation log" });
   const syncBtns = el("div", { class: "btns" },
     micBtn,
+    wakeBtn,
     enrollBtn,
     logBtn,
     adapter.syncGithub ? el("button", { text: "Sync GH", onclick: async (ev) => {
@@ -194,16 +196,36 @@ export function mount(root, adapter) {
     else { historyBox.setAttribute("hidden", ""); }
   });
 
-  function speakAs(podId, text, onDone) {
+  const EMOTION_MOD = {
+    excited: { pitch: 0.14, rate: 0.08, label: "EXCITED" },
+    friendly: { pitch: 0.06, rate: 0.02, label: "FRIENDLY" },
+    calm: { pitch: -0.05, rate: -0.06, label: "CALM" },
+    focused: { pitch: -0.02, rate: 0.04, label: "FOCUSED" },
+    alert: { pitch: 0.10, rate: 0.10, label: "ALERT" },
+  };
+  function detectEmotion(text, intent = "") {
+    const low = String(text || "").toLowerCase();
+    if (intent === "request_delete_task" || /\b(alert|warning|failed|error|security|leak|burnout|low attendance|blocked|approval)\b/.test(low)) return "alert";
+    if (intent === "play_song" || /\b(welcome|awesome|great|interview|congrats|playing|live|ready)\b/.test(low)) return "excited";
+    if (intent === "web_search" || intent === "sync_github" || intent === "sync_codeforces" || /\b(research|read|summary|project|code|contest)\b/.test(low)) return "focused";
+    if (intent === "brief" || intent === "pause" || /\b(pausing|calm|sleep|recovery|nominal)\b/.test(low)) return "calm";
+    return "friendly";
+  }
+
+  function speakAs(podId, text, onDone, emotion = "") {
     if (!("speechSynthesis" in window) || !text) { if (onDone) onDone(); return; }
     hush();
     const utt = new SpeechSynthesisUtterance(text);
     const id = Math.max(1, Math.min(20, Number(podId) || 6));
+    const emoKey = emotion || detectEmotion(text);
+    const mod = EMOTION_MOD[emoKey] || EMOTION_MOD.friendly;
     const voices = speechSynthesis.getVoices().filter((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
     if (voices.length) utt.voice = voices[(id - 1) % voices.length];
-    // Distinct pitch & rate per pod (bounded to natural speech ranges)
-    utt.pitch = Number((0.78 + ((id * 7) % 10) * 0.055).toFixed(2));
-    utt.rate = Number((0.90 + ((id * 3) % 7) * 0.045).toFixed(2));
+    // Distinct base pitch & rate per pod + emotion modulation (clamped safely)
+    const basePitch = 0.78 + ((id * 7) % 10) * 0.055;
+    const baseRate = 0.90 + ((id * 3) % 7) * 0.045;
+    utt.pitch = Number(Math.max(0.6, Math.min(1.5, basePitch + mod.pitch)).toFixed(2));
+    utt.rate = Number(Math.max(0.75, Math.min(1.35, baseRate + mod.rate)).toFixed(2));
     if (onDone) utt.onend = onDone;
     speechSynthesis.speak(utt);
   }
@@ -292,9 +314,11 @@ export function mount(root, adapter) {
       try {
         const res = await adapter.runCommand(trimmed);
         if (res.pod_id && PODS.some((p) => p.id === res.pod_id)) select(res.pod_id);
-        reply.textContent = `[Pod ${res.pod_id}] ${res.reply}`;
-        saveLogTurn("agent", res.pod_id, res.reply);
-        speakAs(res.pod_id, res.reply);
+        const emo = detectEmotion(res.reply, res.intent);
+        reply.textContent = `[Pod ${res.pod_id} · ${EMOTION_MOD[emo].label}] ${res.reply}`;
+        saveLogTurn("agent", res.pod_id, `[${EMOTION_MOD[emo].label}] ${res.reply}`);
+        if (!historyBox.hasAttribute("hidden")) renderHistory();
+        speakAs(res.pod_id, res.reply.split("\n")[0], undefined, emo);
         if (res.intent === "brief") brief();
         await refresh();
       } catch (e) {
@@ -352,6 +376,58 @@ export function mount(root, adapter) {
     }
   }
   micBtn.addEventListener("click", () => startListening(false));
+
+  // Hands-free wake-word mode ("hey os ...", "hey buddy ...", "computer ...")
+  const WAKE_KEY = "hud-wake-enabled";
+  const WAKE_RE = /\b(?:hey\s+os|hey\s+jarvis|hey\s+buddy|ok\s+os|computer)\b[\s,:]*(.*)$/i;
+  let wakeActive = false, wakeRec = null;
+  function stopWake() {
+    wakeActive = false;
+    try { localStorage.setItem(WAKE_KEY, "0"); } catch { /* ignore */ }
+    wakeBtn.textContent = "Wake: OFF";
+    if (wakeRec) { try { wakeRec.stop(); } catch { /* ignore */ } wakeRec = null; }
+  }
+  function startWake() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { reply.textContent = "Wake word needs Chrome or Safari Web Speech API."; return; }
+    wakeActive = true;
+    try { localStorage.setItem(WAKE_KEY, "1"); } catch { /* ignore */ }
+    wakeBtn.textContent = "Wake: ON";
+    const rec = new SR();
+    rec.lang = "en-IN";
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.onresult = async (ev) => {
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const chunk = (ev.results[i][0]?.transcript || "").trim();
+        const m = chunk.match(WAKE_RE);
+        if (!m) continue;
+        const cmd = (m[1] || "").trim();
+        if (!cmd) {
+          speakAs(6, "Yes, I am listening.", () => startListening(true), "friendly");
+        } else {
+          input.value = cmd;
+          await submitNaturalCommand(cmd);
+        }
+      }
+    };
+    rec.onerror = (ev) => {
+      if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+        stopWake();
+        reply.textContent = "Microphone permission blocked. Allow mic access in browser settings and click Wake again.";
+      }
+    };
+    rec.onend = () => {
+      if (wakeActive && alive) {
+        timers.push(setTimeout(() => { if (wakeActive && alive) startWake(); }, 400));
+      }
+    };
+    wakeRec = rec;
+    try { rec.start(); reply.textContent = "Hands-free wake word ON. Say 'Hey OS ...' anytime."; }
+    catch (e) { stopWake(); reply.textContent = `Wake error: ${e.message}`; }
+  }
+  wakeBtn.addEventListener("click", () => (wakeActive ? stopWake() : startWake()));
+  cleanups.push(() => { if (wakeRec) { try { wakeRec.stop(); } catch { /* ignore */ } } });
 
   // Auto-greet once on open in interactive mode (not passive wallpaper) and start listening
   let greeted = false;
