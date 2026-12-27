@@ -20,3 +20,30 @@ export async function completeTask(id: number) {
 export async function addTask(title: string) {
   await post("/tasks", { title });
 }
+export async function deleteTask(id: number) {
+  return post(`/tasks/${Number(id)}`, undefined, "DELETE");
+}
+export async function replayJob(id: number) {
+  return post(`/jobs/${Number(id)}/replay`);
+}
+export async function getBriefings() {
+  return api("/briefings");
+}
+export async function getBudget() {
+  return api("/budget");
+}
+export async function syncGithub() {
+  return post("/sync/github");
+}
+export async function syncCodeforces() {
+  return post("/sync/codeforces");
+}
+export async function addCourse(code: string, name: string, requiredPercent = 75) {
+  return post("/courses", { code, name, required_percent: requiredPercent });
+}
+export async function addAttendance(courseId: number, sessionDate: string, present: boolean) {
+  return post("/attendance", { course_id: courseId, session_date: sessionDate, present });
+}
+export async function addExam(courseId: number, title: string, startsAt: string) {
+  return post("/exams", { course_id: courseId, title, starts_at: startsAt });
+}

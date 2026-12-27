@@ -26,16 +26,21 @@
 .hud .row { display: flex; gap: 8px; justify-content: space-between; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
 .hud .row.new { animation: hud-flash 1.4s ease; }
 .hud .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.hud .btns { display: flex; gap: 4px; flex-shrink: 0; align-items: center; }
+.hud .mini-form { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.hud .mini-form input { flex: 1; min-width: 90px; padding: 3px 8px; }
 .hud .dim { color: var(--dim); } .hud .bad { color: var(--bad); } .hud .warn { color: var(--warn); }
 .hud button, .hud input { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); padding: 4px 10px; }
 .hud button { cursor: pointer; transition: background .2s, box-shadow .2s; }
 .hud button:hover:not(:disabled), .hud button:focus-visible { background: var(--line); box-shadow: 0 0 10px var(--accent); }
 .hud button:disabled { opacity: .4; cursor: wait; }
+.hud button.bad { border-color: var(--bad); }
 .hud input:focus-visible { outline: 1px solid var(--accent); }
 .hud .bar { height: 5px; background: var(--line); margin-top: 4px; }
 .hud .bar i { display: block; height: 100%; background: var(--accent); transition: width .8s ease; }
 .hud .bar i.bad { background: var(--bad); }
-.hud .orbit { position: relative; width: min(100%, 640px); aspect-ratio: 1; margin: 0 auto; }
+.hud .bar i.warn { background: var(--warn); }
+.hud .orbit { position: relative; width: min(100%, 460px); aspect-ratio: 1; margin: 0 auto; }
 .hud .orbit svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--accent); }
 .hud .spin { transform-origin: 200px 200px; animation: hud-spin 40s linear infinite; }
 .hud .spin.rev { animation-direction: reverse; animation-duration: 26s; stroke: var(--accent2); }
@@ -68,4 +73,4 @@
   .hud *, .hud *::after { animation: none !important; transition: none !important; }
   .hud canvas.rain { display: none; }
 }
-.hud .panel.cmd { position: sticky; bottom: 8px; z-index: 2; background: var(--bg); }
+.hud .panel.cmd { position: relative; z-index: 2; background: var(--bg); }

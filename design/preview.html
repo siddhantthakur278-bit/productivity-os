@@ -28,16 +28,21 @@
 .hud .row { display: flex; gap: 8px; justify-content: space-between; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
 .hud .row.new { animation: hud-flash 1.4s ease; }
 .hud .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.hud .btns { display: flex; gap: 4px; flex-shrink: 0; align-items: center; }
+.hud .mini-form { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.hud .mini-form input { flex: 1; min-width: 90px; padding: 3px 8px; }
 .hud .dim { color: var(--dim); } .hud .bad { color: var(--bad); } .hud .warn { color: var(--warn); }
 .hud button, .hud input { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); padding: 4px 10px; }
 .hud button { cursor: pointer; transition: background .2s, box-shadow .2s; }
 .hud button:hover:not(:disabled), .hud button:focus-visible { background: var(--line); box-shadow: 0 0 10px var(--accent); }
 .hud button:disabled { opacity: .4; cursor: wait; }
+.hud button.bad { border-color: var(--bad); }
 .hud input:focus-visible { outline: 1px solid var(--accent); }
 .hud .bar { height: 5px; background: var(--line); margin-top: 4px; }
 .hud .bar i { display: block; height: 100%; background: var(--accent); transition: width .8s ease; }
 .hud .bar i.bad { background: var(--bad); }
-.hud .orbit { position: relative; width: min(100%, 640px); aspect-ratio: 1; margin: 0 auto; }
+.hud .bar i.warn { background: var(--warn); }
+.hud .orbit { position: relative; width: min(100%, 460px); aspect-ratio: 1; margin: 0 auto; }
 .hud .orbit svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--accent); }
 .hud .spin { transform-origin: 200px 200px; animation: hud-spin 40s linear infinite; }
 .hud .spin.rev { animation-direction: reverse; animation-duration: 26s; stroke: var(--accent2); }
@@ -70,7 +75,7 @@
   .hud *, .hud *::after { animation: none !important; transition: none !important; }
   .hud canvas.rain { display: none; }
 }
-.hud .panel.cmd { position: sticky; bottom: 8px; z-index: 2; background: var(--bg); }
+.hud .panel.cmd { position: relative; z-index: 2; background: var(--bg); }
 </style></head>
 <body><div id="hud"></div><script>
 // Phase 1 pods are built; all others are planned and must render as offline.
@@ -668,8 +673,23 @@ function mount(root, adapter) {
     return { box: el("section", { class: "panel" }, el("h2", { text: title }), body), body };
   };
   const approvals = panel("Authorisation required"), attendance = panel("Attendance"), telemetry = panel("Telemetry");
-  const detail = panel("Pod inspector"), schedule = panel("Schedule"), tasks = panel("Tasks"), events = panel("Event stream");
+  const deadJobs = panel("Failed jobs"), budgetPanel = panel("AI budget");
+  const detail = panel("Pod inspector"), briefingsPanel = panel("Lead briefings");
+  const schedule = panel("Schedule"), tasks = panel("Tasks"), events = panel("Event stream");
   detail.body.className = "detail";
+
+  // Compact inline quick-add course form inside Attendance panel
+  const courseCodeInput = el("input", { placeholder: "Code (CS301)", "aria-label": "Course code", autocomplete: "off" });
+  const courseNameInput = el("input", { placeholder: "Course name", "aria-label": "Course name", autocomplete: "off" });
+  const courseForm = el("form", { class: "mini-form" }, courseCodeInput, courseNameInput, el("button", { type: "submit", text: "+ Course" }));
+  courseForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const code = courseCodeInput.value.trim(), name = courseNameInput.value.trim();
+    if (!code || !name || !adapter.addCourse) return;
+    courseCodeInput.value = ""; courseNameInput.value = "";
+    act(adapter.addCourse(code, name), `Added course: ${code}`);
+  });
+  if (adapter.addCourse) attendance.box.append(courseForm);
 
   const orbit = el("div", { class: "orbit" });
   orbit.innerHTML = `<svg viewBox="0 0 400 400" aria-hidden="true">
@@ -690,17 +710,38 @@ function mount(root, adapter) {
   });
 
   const input = el("input", { "aria-label": "Command", autocomplete: "off",
-    placeholder: "command: help · brief · add <task> · pause · resume · pod <n> · theme" });
-  const reply = el("div", { class: "dim", role: "status", "aria-live": "polite", text: "Press / to focus the command line." });
+    placeholder: "command: brief · add <task> · course <code> <name> · sync gh · sync cf · pause · resume · pod <n> · theme" });
+  const reply = el("div", { class: "dim", role: "status", "aria-live": "polite", text: "Press / for command · [ / ] to step pods · Esc to stop voice." });
   const form = el("form", {}, input, el("button", { type: "submit", text: "Run" }));
   const rain = el("canvas", { class: "rain", "aria-hidden": "true" });
+  const syncBtns = el("div", { class: "btns" },
+    adapter.syncGithub ? el("button", { text: "Sync GH", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await adapter.syncGithub();
+        reply.textContent = `GitHub synced: ${r.repos_checked} repos, ${r.stale_count} stale.`;
+        await refresh();
+      } catch (e) { reply.textContent = `Failed: ${e.message}`; }
+      ev.target.disabled = false;
+    } }) : null,
+    adapter.syncCodeforces ? el("button", { text: "Sync CF", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await adapter.syncCodeforces();
+        reply.textContent = `Codeforces synced: ${r.submissions_received} subs, ${r.upcoming_contests} contests.`;
+        await refresh();
+      } catch (e) { reply.textContent = `Failed: ${e.message}`; }
+      ev.target.disabled = false;
+    } }) : null,
+    el("button", { text: "Brief me", onclick: brief }),
+    el("button", { text: "Stop voice", onclick: hush }),
+    el("button", { text: "Theme", onclick: theme }),
+    pauseBtn);
   const frame = el("div", { class: "frame" },
     el("header", { class: "top panel" }, el("h1", { text: "PRODUCTIVITY//OS" }),
-      adapter.demo ? el("span", { class: "tag warn", text: "DEMO DATA" }) : null, status,
-      el("div", {}, el("button", { text: "Brief me", onclick: brief }), " ",
-        el("button", { text: "Stop voice", onclick: hush }), " ", el("button", { text: "Theme", onclick: theme }), " ", pauseBtn)),
-    el("div", { class: "left col" }, approvals.box, attendance.box, telemetry.box),
-    el("div", { class: "mid col" }, orbit, detail.box),
+      adapter.demo ? el("span", { class: "tag warn", text: "DEMO DATA" }) : null, status, syncBtns),
+    el("div", { class: "left col" }, approvals.box, attendance.box, telemetry.box, deadJobs.box, budgetPanel.box),
+    el("div", { class: "mid col" }, orbit, detail.box, briefingsPanel.box),
     el("div", { class: "right col" }, schedule.box, tasks.box, events.box),
     el("div", { class: "cmd panel" }, form, reply));
   root.replaceChildren(rain, frame);
@@ -763,12 +804,21 @@ function mount(root, adapter) {
     else if (cmd === "theme") theme();
     else if (cmd === "pause" || cmd === "resume") act(adapter.setPaused(cmd === "pause"), `Automation ${cmd}d`);
     else if (cmd === "add" && arg) act(adapter.addTask(arg.slice(0, 200)), `Added: ${arg}`);
-    else if (cmd === "pod" && PODS.some((p) => p.id === Number(arg))) select(Number(arg));
-    else reply.textContent = "Commands: brief, add <task>, pause, resume, pod <1-20>, theme. This line matches keywords; it is not an AI chat.";
+    else if (cmd === "course" && rest.length >= 2 && adapter.addCourse) {
+      act(adapter.addCourse(rest[0], rest.slice(1).join(" ")), `Added course: ${rest[0]}`);
+    } else if (cmd === "sync" && arg === "gh" && adapter.syncGithub) {
+      act(adapter.syncGithub(), "GitHub sync completed");
+    } else if (cmd === "sync" && arg === "cf" && adapter.syncCodeforces) {
+      act(adapter.syncCodeforces(), "Codeforces sync completed");
+    } else if (cmd === "pod" && PODS.some((p) => p.id === Number(arg))) select(Number(arg));
+    else reply.textContent = "Commands: brief, add <task>, course <code> <name>, sync gh, sync cf, pause, resume, pod <1-20>, theme.";
   });
   const keys = (ev) => {
-    if (ev.key === "/" && document.activeElement !== input) { ev.preventDefault(); input.focus(); }
-    if (ev.key === "Escape") hush();
+    const typing = document.activeElement && ["INPUT", "TEXTAREA"].includes(document.activeElement.tagName);
+    if (ev.key === "/" && !typing) { ev.preventDefault(); input.focus(); }
+    else if (ev.key === "Escape") hush();
+    else if (!typing && (ev.key === "]" || ev.key === "ArrowRight")) { select(selected >= 20 ? 1 : selected + 1); }
+    else if (!typing && (ev.key === "[" || ev.key === "ArrowLeft")) { select(selected <= 1 ? 20 : selected - 1); }
   };
   addEventListener("keydown", keys);
   cleanups.push(() => removeEventListener("keydown", keys));
@@ -811,11 +861,21 @@ function mount(root, adapter) {
     draw("telemetry", [data.memory_percent, data.disk_percent, data.jobs], telemetry, ([mem, disk, jobs]) => [
       meter(`Server memory ${mem}%`, mem, mem > 85), meter(`Server disk ${disk}%`, disk, disk > 90),
       row(el("div", { class: "dim", text: "Jobs" }), el("div", { text: Object.entries(jobs).map(([k, v]) => `${k} ${v}`).join(" · ") || "none" }))], "");
+    draw("dead_jobs", data.dead_jobs || [], deadJobs, (list) => list.map((j) =>
+      row(el("div", {}, el("div", { class: "bad", text: `#${j.id} ${j.agent_id}` }),
+          el("div", { class: "dim", text: String(j.error || "failed").slice(0, 120) })),
+        adapter.replayJob ? action("Replay", () => adapter.replayJob(j.id)) : null)), "No failed jobs");
     draw("schedule", data.schedule.slice(0, 7), schedule, (list) => list.map((b) =>
       row(el("div", { text: b.title }), el("div", { class: "dim", text: when(b.starts_at) }))), "Nothing scheduled");
     draw("tasks", data.tasks.slice(0, 7), tasks, (list) => list.map((t) =>
       row(el("div", {}, el("div", { text: t.title }), el("div", { class: "dim", text: when(t.due_at) })),
-        action("Done", () => adapter.completeTask(t.id)))), "No open tasks");
+        el("div", { class: "btns" },
+          action("Done", () => adapter.completeTask(t.id)),
+          adapter.deleteTask ? el("button", { class: "bad", text: "Del", title: "Request delete approval", onclick: async (ev) => {
+            ev.target.disabled = true;
+            await act(adapter.deleteTask(t.id), `Delete approval requested: ${t.title}`);
+            ev.target.disabled = false;
+          } }) : null))), "No open tasks");
 
     const first = seen.size === 0;
     draw("events", data.events.slice(0, 8), events, (list) => list.map((e) => {
@@ -834,6 +894,24 @@ function mount(root, adapter) {
       const next = await adapter.overview();
       if (!alive) return;
       data = next; render();
+      if (adapter.getBriefings) {
+        const list = await adapter.getBriefings();
+        if (alive) {
+          draw("briefings", list, briefingsPanel, (items) => items.map((b) =>
+            row(el("div", {}, el("div", { text: b.title }), el("div", { class: "dim", text: b.summary })),
+              el("span", { class: "tag", text: `pod ${b.pod_id}` }))), "No briefings");
+        }
+      }
+      if (adapter.getBudget) {
+        const bud = await adapter.getBudget();
+        if (alive) {
+          draw("budget", bud, budgetPanel, (b) => [
+            meter(`Daily $${b.daily_spend_usd} / $${b.daily_budget_usd} (${b.daily_percent}%)`, b.daily_percent, b.daily_percent >= 90),
+            meter(`Monthly $${b.monthly_spend_usd} / $${b.monthly_budget_usd} (${b.monthly_percent}%)`, b.monthly_percent, b.monthly_percent >= 90),
+            row(el("div", { class: "dim", text: "Tier" }), el("span", { class: b.tier === "normal" ? "tag" : "tag warn", text: b.tier })),
+          ], "No budget data");
+        }
+      }
     } catch (e) {
       status.textContent = `link lost: ${e.message}${data ? " (showing last data)" : ""}`;
       status.className = "bad";
@@ -907,8 +985,22 @@ const adapter = {
   setPaused: async (p) => { state.paused = p; },
   decide: async (id) => { state.approvals = state.approvals.filter((a) => a.id !== id); },
   completeTask: async (id) => { state.tasks = state.tasks.filter((t) => t.id !== id); },
+  deleteTask: async (id) => {
+    const t = state.tasks.find((x) => x.id === id);
+    if (t) state.approvals.push({ id: n++, summary: `Delete task: ${t.title}`, payload_hash: "demo" });
+  },
+  replayJob: async (id) => { state.dead_jobs = state.dead_jobs.filter((j) => j.id !== id); },
   addTask: async (title) => { state.tasks.push({ id: n++, title, due_at: null });
     state.events.unshift({ id: "e" + n, event_type: "DEADLINE_APPROACHING", source_pod: 2 }); },
+  addCourse: async (code) => {
+    state.attendance.courses.push({ code: code.toUpperCase(), percent: 100, low: false, must_attend_next: 0, can_miss_next: 0 });
+  },
+  getBriefings: async () => [
+    { pod_id: 6, title: "System Supervisor Briefing", summary: "Automation is active. Demo preview data." },
+    { pod_id: 2, title: "Tasks & Schedule Briefing", summary: `${state.tasks.length} open task(s).` },
+  ],
+  getBudget: async () => ({ daily_spend_usd: 0, daily_budget_usd: 0.5, daily_percent: 0,
+    monthly_spend_usd: 0, monthly_budget_usd: 15, monthly_percent: 0, tier: "normal" }),
 };
 mount(document.getElementById("hud"), adapter);
 </script></body></html>

@@ -30,8 +30,23 @@ export function mount(root, adapter) {
     return { box: el("section", { class: "panel" }, el("h2", { text: title }), body), body };
   };
   const approvals = panel("Authorisation required"), attendance = panel("Attendance"), telemetry = panel("Telemetry");
-  const detail = panel("Pod inspector"), schedule = panel("Schedule"), tasks = panel("Tasks"), events = panel("Event stream");
+  const deadJobs = panel("Failed jobs"), budgetPanel = panel("AI budget");
+  const detail = panel("Pod inspector"), briefingsPanel = panel("Lead briefings");
+  const schedule = panel("Schedule"), tasks = panel("Tasks"), events = panel("Event stream");
   detail.body.className = "detail";
+
+  // Compact inline quick-add course form inside Attendance panel
+  const courseCodeInput = el("input", { placeholder: "Code (CS301)", "aria-label": "Course code", autocomplete: "off" });
+  const courseNameInput = el("input", { placeholder: "Course name", "aria-label": "Course name", autocomplete: "off" });
+  const courseForm = el("form", { class: "mini-form" }, courseCodeInput, courseNameInput, el("button", { type: "submit", text: "+ Course" }));
+  courseForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const code = courseCodeInput.value.trim(), name = courseNameInput.value.trim();
+    if (!code || !name || !adapter.addCourse) return;
+    courseCodeInput.value = ""; courseNameInput.value = "";
+    act(adapter.addCourse(code, name), `Added course: ${code}`);
+  });
+  if (adapter.addCourse) attendance.box.append(courseForm);
 
   const orbit = el("div", { class: "orbit" });
   orbit.innerHTML = `<svg viewBox="0 0 400 400" aria-hidden="true">
@@ -52,17 +67,38 @@ export function mount(root, adapter) {
   });
 
   const input = el("input", { "aria-label": "Command", autocomplete: "off",
-    placeholder: "command: help · brief · add <task> · pause · resume · pod <n> · theme" });
-  const reply = el("div", { class: "dim", role: "status", "aria-live": "polite", text: "Press / to focus the command line." });
+    placeholder: "command: brief · add <task> · course <code> <name> · sync gh · sync cf · pause · resume · pod <n> · theme" });
+  const reply = el("div", { class: "dim", role: "status", "aria-live": "polite", text: "Press / for command · [ / ] to step pods · Esc to stop voice." });
   const form = el("form", {}, input, el("button", { type: "submit", text: "Run" }));
   const rain = el("canvas", { class: "rain", "aria-hidden": "true" });
+  const syncBtns = el("div", { class: "btns" },
+    adapter.syncGithub ? el("button", { text: "Sync GH", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await adapter.syncGithub();
+        reply.textContent = `GitHub synced: ${r.repos_checked} repos, ${r.stale_count} stale.`;
+        await refresh();
+      } catch (e) { reply.textContent = `Failed: ${e.message}`; }
+      ev.target.disabled = false;
+    } }) : null,
+    adapter.syncCodeforces ? el("button", { text: "Sync CF", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await adapter.syncCodeforces();
+        reply.textContent = `Codeforces synced: ${r.submissions_received} subs, ${r.upcoming_contests} contests.`;
+        await refresh();
+      } catch (e) { reply.textContent = `Failed: ${e.message}`; }
+      ev.target.disabled = false;
+    } }) : null,
+    el("button", { text: "Brief me", onclick: brief }),
+    el("button", { text: "Stop voice", onclick: hush }),
+    el("button", { text: "Theme", onclick: theme }),
+    pauseBtn);
   const frame = el("div", { class: "frame" },
     el("header", { class: "top panel" }, el("h1", { text: "PRODUCTIVITY//OS" }),
-      adapter.demo ? el("span", { class: "tag warn", text: "DEMO DATA" }) : null, status,
-      el("div", {}, el("button", { text: "Brief me", onclick: brief }), " ",
-        el("button", { text: "Stop voice", onclick: hush }), " ", el("button", { text: "Theme", onclick: theme }), " ", pauseBtn)),
-    el("div", { class: "left col" }, approvals.box, attendance.box, telemetry.box),
-    el("div", { class: "mid col" }, orbit, detail.box),
+      adapter.demo ? el("span", { class: "tag warn", text: "DEMO DATA" }) : null, status, syncBtns),
+    el("div", { class: "left col" }, approvals.box, attendance.box, telemetry.box, deadJobs.box, budgetPanel.box),
+    el("div", { class: "mid col" }, orbit, detail.box, briefingsPanel.box),
     el("div", { class: "right col" }, schedule.box, tasks.box, events.box),
     el("div", { class: "cmd panel" }, form, reply));
   root.replaceChildren(rain, frame);
@@ -125,12 +161,21 @@ export function mount(root, adapter) {
     else if (cmd === "theme") theme();
     else if (cmd === "pause" || cmd === "resume") act(adapter.setPaused(cmd === "pause"), `Automation ${cmd}d`);
     else if (cmd === "add" && arg) act(adapter.addTask(arg.slice(0, 200)), `Added: ${arg}`);
-    else if (cmd === "pod" && PODS.some((p) => p.id === Number(arg))) select(Number(arg));
-    else reply.textContent = "Commands: brief, add <task>, pause, resume, pod <1-20>, theme. This line matches keywords; it is not an AI chat.";
+    else if (cmd === "course" && rest.length >= 2 && adapter.addCourse) {
+      act(adapter.addCourse(rest[0], rest.slice(1).join(" ")), `Added course: ${rest[0]}`);
+    } else if (cmd === "sync" && arg === "gh" && adapter.syncGithub) {
+      act(adapter.syncGithub(), "GitHub sync completed");
+    } else if (cmd === "sync" && arg === "cf" && adapter.syncCodeforces) {
+      act(adapter.syncCodeforces(), "Codeforces sync completed");
+    } else if (cmd === "pod" && PODS.some((p) => p.id === Number(arg))) select(Number(arg));
+    else reply.textContent = "Commands: brief, add <task>, course <code> <name>, sync gh, sync cf, pause, resume, pod <1-20>, theme.";
   });
   const keys = (ev) => {
-    if (ev.key === "/" && document.activeElement !== input) { ev.preventDefault(); input.focus(); }
-    if (ev.key === "Escape") hush();
+    const typing = document.activeElement && ["INPUT", "TEXTAREA"].includes(document.activeElement.tagName);
+    if (ev.key === "/" && !typing) { ev.preventDefault(); input.focus(); }
+    else if (ev.key === "Escape") hush();
+    else if (!typing && (ev.key === "]" || ev.key === "ArrowRight")) { select(selected >= 20 ? 1 : selected + 1); }
+    else if (!typing && (ev.key === "[" || ev.key === "ArrowLeft")) { select(selected <= 1 ? 20 : selected - 1); }
   };
   addEventListener("keydown", keys);
   cleanups.push(() => removeEventListener("keydown", keys));
@@ -173,11 +218,21 @@ export function mount(root, adapter) {
     draw("telemetry", [data.memory_percent, data.disk_percent, data.jobs], telemetry, ([mem, disk, jobs]) => [
       meter(`Server memory ${mem}%`, mem, mem > 85), meter(`Server disk ${disk}%`, disk, disk > 90),
       row(el("div", { class: "dim", text: "Jobs" }), el("div", { text: Object.entries(jobs).map(([k, v]) => `${k} ${v}`).join(" · ") || "none" }))], "");
+    draw("dead_jobs", data.dead_jobs || [], deadJobs, (list) => list.map((j) =>
+      row(el("div", {}, el("div", { class: "bad", text: `#${j.id} ${j.agent_id}` }),
+          el("div", { class: "dim", text: String(j.error || "failed").slice(0, 120) })),
+        adapter.replayJob ? action("Replay", () => adapter.replayJob(j.id)) : null)), "No failed jobs");
     draw("schedule", data.schedule.slice(0, 7), schedule, (list) => list.map((b) =>
       row(el("div", { text: b.title }), el("div", { class: "dim", text: when(b.starts_at) }))), "Nothing scheduled");
     draw("tasks", data.tasks.slice(0, 7), tasks, (list) => list.map((t) =>
       row(el("div", {}, el("div", { text: t.title }), el("div", { class: "dim", text: when(t.due_at) })),
-        action("Done", () => adapter.completeTask(t.id)))), "No open tasks");
+        el("div", { class: "btns" },
+          action("Done", () => adapter.completeTask(t.id)),
+          adapter.deleteTask ? el("button", { class: "bad", text: "Del", title: "Request delete approval", onclick: async (ev) => {
+            ev.target.disabled = true;
+            await act(adapter.deleteTask(t.id), `Delete approval requested: ${t.title}`);
+            ev.target.disabled = false;
+          } }) : null))), "No open tasks");
 
     const first = seen.size === 0;
     draw("events", data.events.slice(0, 8), events, (list) => list.map((e) => {
@@ -196,6 +251,24 @@ export function mount(root, adapter) {
       const next = await adapter.overview();
       if (!alive) return;
       data = next; render();
+      if (adapter.getBriefings) {
+        const list = await adapter.getBriefings();
+        if (alive) {
+          draw("briefings", list, briefingsPanel, (items) => items.map((b) =>
+            row(el("div", {}, el("div", { text: b.title }), el("div", { class: "dim", text: b.summary })),
+              el("span", { class: "tag", text: `pod ${b.pod_id}` }))), "No briefings");
+        }
+      }
+      if (adapter.getBudget) {
+        const bud = await adapter.getBudget();
+        if (alive) {
+          draw("budget", bud, budgetPanel, (b) => [
+            meter(`Daily $${b.daily_spend_usd} / $${b.daily_budget_usd} (${b.daily_percent}%)`, b.daily_percent, b.daily_percent >= 90),
+            meter(`Monthly $${b.monthly_spend_usd} / $${b.monthly_budget_usd} (${b.monthly_percent}%)`, b.monthly_percent, b.monthly_percent >= 90),
+            row(el("div", { class: "dim", text: "Tier" }), el("span", { class: b.tier === "normal" ? "tag" : "tag warn", text: b.tier })),
+          ], "No budget data");
+        }
+      }
     } catch (e) {
       status.textContent = `link lost: ${e.message}${data ? " (showing last data)" : ""}`;
       status.className = "bad";

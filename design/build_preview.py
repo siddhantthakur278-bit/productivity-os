@@ -25,8 +25,22 @@ const adapter = {
   setPaused: async (p) => { state.paused = p; },
   decide: async (id) => { state.approvals = state.approvals.filter((a) => a.id !== id); },
   completeTask: async (id) => { state.tasks = state.tasks.filter((t) => t.id !== id); },
+  deleteTask: async (id) => {
+    const t = state.tasks.find((x) => x.id === id);
+    if (t) state.approvals.push({ id: n++, summary: `Delete task: ${t.title}`, payload_hash: "demo" });
+  },
+  replayJob: async (id) => { state.dead_jobs = state.dead_jobs.filter((j) => j.id !== id); },
   addTask: async (title) => { state.tasks.push({ id: n++, title, due_at: null });
     state.events.unshift({ id: "e" + n, event_type: "DEADLINE_APPROACHING", source_pod: 2 }); },
+  addCourse: async (code) => {
+    state.attendance.courses.push({ code: code.toUpperCase(), percent: 100, low: false, must_attend_next: 0, can_miss_next: 0 });
+  },
+  getBriefings: async () => [
+    { pod_id: 6, title: "System Supervisor Briefing", summary: "Automation is active. Demo preview data." },
+    { pod_id: 2, title: "Tasks & Schedule Briefing", summary: `${state.tasks.length} open task(s).` },
+  ],
+  getBudget: async () => ({ daily_spend_usd: 0, daily_budget_usd: 0.5, daily_percent: 0,
+    monthly_spend_usd: 0, monthly_budget_usd: 15, monthly_percent: 0, tier: "normal" }),
 };
 mount(document.getElementById("hud"), adapter);
 """
