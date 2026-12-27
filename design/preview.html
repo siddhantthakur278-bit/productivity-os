@@ -1107,6 +1107,24 @@ function mount(root, adapter) {
   wakeBtn.addEventListener("click", () => (wakeActive ? stopWake() : startWake()));
   cleanups.push(() => { if (wakeRec) { try { wakeRec.stop(); } catch { /* ignore */ } } });
 
+  // Auto-resume Wake mode on reload (default ON in interactive mode once mic permission is granted)
+  let wakePref = "1";
+  try { wakePref = localStorage.getItem(WAKE_KEY) ?? "1"; } catch { /* ignore */ }
+  if (!wallpaper && !adapter.demo && wakePref !== "0") {
+    const resumeWakeOnGesture = () => {
+      if (!wakeActive && alive) startWake();
+      removeEventListener("pointerdown", resumeWakeOnGesture);
+      removeEventListener("keydown", resumeWakeOnGesture);
+    };
+    timers.push(setTimeout(() => { if (!wakeActive && alive) startWake(); }, 1200));
+    addEventListener("pointerdown", resumeWakeOnGesture, { once: true });
+    addEventListener("keydown", resumeWakeOnGesture, { once: true });
+    cleanups.push(() => {
+      removeEventListener("pointerdown", resumeWakeOnGesture);
+      removeEventListener("keydown", resumeWakeOnGesture);
+    });
+  }
+
   // Auto-greet once on open in interactive mode (not passive wallpaper) and start listening
   let greeted = false;
   function maybeAutoGreet() {
