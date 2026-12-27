@@ -17,11 +17,16 @@ import httpx
 ALLOWED_APPS: dict[str, str] = {
     "chrome": "Google Chrome",
     "google chrome": "Google Chrome",
+    "brave": "Brave Browser",
+    "brave browser": "Brave Browser",
+    "bravr": "Brave Browser",
+    "bravr browser": "Brave Browser",
     "safari": "Safari",
     "finder": "Finder",
     "notes": "Notes",
     "vscode": "Visual Studio Code",
     "vs code": "Visual Studio Code",
+    "visual studio code": "Visual Studio Code",
     "code": "Visual Studio Code",
     "terminal": "Terminal",
     "spotify": "Spotify",
@@ -35,6 +40,10 @@ ALLOWED_APPS: dict[str, str] = {
     "slack": "Slack",
     "discord": "Discord",
     "whatsapp": "WhatsApp",
+}
+
+_SYSTEM_EVENTS_PROCESS: dict[str, str] = {
+    "Visual Studio Code": "Code",
 }
 
 
@@ -267,3 +276,171 @@ def media_control(action: str, *, run_fn=subprocess.run) -> dict[str, Any]:
         return {"ok": False, "error": f"Unknown media action '{action}'."}
     _run(["osascript", "-e", script], run_fn=run_fn)
     return {"ok": True, "action": act, "reply": f"Executed media control: {act.replace('_', ' ')}."}
+
+
+def _as_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def split_view(left_app: str, right_app: str, *, run_fn=subprocess.run) -> dict[str, Any]:
+    """Open two installed apps and tile them side-by-side (left half / right half)."""
+    if not is_macos():
+        return {"ok": False, "error": "Split view is only available on your local Mac."}
+    left = _find_installed_app(left_app)
+    right = _find_installed_app(right_app)
+    if not left:
+        return {"ok": False, "error": f"No installed macOS app named '{left_app}' found."}
+    if not right:
+        return {"ok": False, "error": f"No installed macOS app named '{right_app}' found."}
+
+    _run(["open", "-a", left], run_fn=run_fn)
+    _run(["open", "-a", right], run_fn=run_fn)
+
+    left_proc = _SYSTEM_EVENTS_PROCESS.get(left, left)
+    right_proc = _SYSTEM_EVENTS_PROCESS.get(right, right)
+    script = (
+        'tell application "Finder" to set b to bounds of window of desktop\n'
+        "set x0 to item 1 of b\n"
+        "set y0 to (item 2 of b) + 25\n"
+        "set x1 to item 3 of b\n"
+        "set y1 to item 4 of b\n"
+        "set midX to round ((x0 + x1) / 2)\n"
+        "set winW to midX - x0\n"
+        "set winH to y1 - y0\n"
+        f'tell application "{_as_escape(left)}" to activate\n'
+        f'tell application "{_as_escape(right)}" to activate\n'
+        "delay 0.8\n"
+        'tell application "System Events"\n'
+        f'  if exists process "{_as_escape(left_proc)}" then\n'
+        f'    tell process "{_as_escape(left_proc)}"\n'
+        "      if (count of windows) > 0 then\n"
+        "        set position of window 1 to {x0, y0}\n"
+        "        set size of window 1 to {winW, winH}\n"
+        "      end if\n"
+        "    end tell\n"
+        "  end if\n"
+        f'  if exists process "{_as_escape(right_proc)}" then\n'
+        f'    tell process "{_as_escape(right_proc)}"\n'
+        "      if (count of windows) > 0 then\n"
+        "        set position of window 1 to {midX, y0}\n"
+        "        set size of window 1 to {x1 - midX, winH}\n"
+        "      end if\n"
+        "    end tell\n"
+        "  end if\n"
+        "end tell"
+    )
+    try:
+        _run(["osascript", "-e", script], run_fn=run_fn)
+    except subprocess.CalledProcessError:
+        return {
+            "ok": False,
+            "left": left,
+            "right": right,
+            "error": (
+                f"Opened {left} and {right}, but window tiling needs Accessibility permission "
+                "(System Settings → Privacy & Security → Accessibility)."
+            ),
+        }
+    return {
+        "ok": True,
+        "left": left,
+        "right": right,
+        "reply": f"Split view set: {left} on the left, {right} on the right.",
+    }
+
+
+def _resolve_user_folder(
+    folder: str,
+    *,
+    home: Path | None = None,
+    search_roots: tuple[Path, ...] | None = None,
+) -> Path | None:
+    """Safely resolve a folder name or ~/path strictly within the user's home directory."""
+    home_dir = (home or Path.home()).resolve()
+    raw = folder.strip().strip('"\'.,')
+    if not raw or ".." in raw:
+        return None
+
+    low = raw.lower()
+    common_map: dict[str, Path] = {
+        "home": home_dir,
+        "downloads": home_dir / "Downloads",
+        "desktop": home_dir / "Desktop",
+        "documents": home_dir / "Documents",
+        "projects": home_dir / "Projects",
+        "music": home_dir / "Music",
+        "pictures": home_dir / "Pictures",
+        "movies": home_dir / "Movies",
+    }
+    if low in common_map and common_map[low].is_dir():
+        return common_map[low].resolve()
+
+    if raw.startswith("~") or raw.startswith("/"):
+        try:
+            candidate = Path(raw).expanduser().resolve()
+        except OSError:
+            return None
+        if candidate.is_dir() and candidate.is_relative_to(home_dir):
+            return candidate
+        return None
+
+    roots = search_roots or (
+        home_dir,
+        home_dir / "Downloads",
+        home_dir / "Desktop",
+        home_dir / "Documents",
+        home_dir / "Projects",
+        home_dir / "Developer",
+        home_dir / "Code",
+    )
+
+    def _safe_children(directory: Path) -> list[Path]:
+        if not directory.is_dir():
+            return []
+        try:
+            return [
+                child
+                for child in directory.iterdir()
+                if child.is_dir() and not child.name.startswith(".") and child.resolve().is_relative_to(home_dir)
+            ]
+        except OSError:
+            return []
+
+    # 1. Exact case-insensitive match at depth 1
+    for root in roots:
+        for child in _safe_children(root):
+            if child.name.lower() == low:
+                return child.resolve()
+
+    # 2. Exact case-insensitive match at depth 2
+    for root in roots:
+        for child in _safe_children(root):
+            for grandchild in _safe_children(child):
+                if grandchild.name.lower() == low:
+                    return grandchild.resolve()
+
+    # 3. Substring match at depth 1 (ignore very short needles)
+    if len(low) >= 3:
+        for root in roots:
+            for child in _safe_children(root):
+                if low in child.name.lower():
+                    return child.resolve()
+
+    return None
+
+
+def open_folder_in_vscode(
+    folder: str,
+    *,
+    run_fn=subprocess.run,
+    home: Path | None = None,
+    search_roots: tuple[Path, ...] | None = None,
+) -> dict[str, Any]:
+    """Open a folder inside the user's home directory in Visual Studio Code."""
+    if not is_macos():
+        return {"ok": False, "error": "Opening folders in VS Code is only available on your local Mac."}
+    resolved = _resolve_user_folder(folder, home=home, search_roots=search_roots)
+    if not resolved:
+        return {"ok": False, "error": f"Could not find folder '{folder}' inside your home directory."}
+    _run(["open", "-a", "Visual Studio Code", str(resolved)], run_fn=run_fn)
+    return {"ok": True, "folder": str(resolved), "reply": f"Opened {resolved.name} in VS Code."}

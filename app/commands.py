@@ -34,6 +34,8 @@ IntentName = Literal[
     "status",
     "open_app",
     "open_website",
+    "split_view",
+    "open_folder_vscode",
     "open_chrome_profile",
     "play_song",
     "web_search",
@@ -152,6 +154,50 @@ def _rules_parse(text: str) -> ParsedCommand | None:
     if m_prof:
         prof = m_prof.group(1).strip()[:60]
         return ParsedCommand(intent="open_chrome_profile", pod_id=6, argument=prof, reply=f"Opening Chrome profile {prof}.")
+    # Split view between two apps (English + Hinglish)
+    m_split = re.search(
+        r"\b(?:make\s+|set\s+|do\s+|open\s+|start\s+)?split\s*(?:view|screen)\s+(?:with|of|between|for)?\s*(.+?)\s+(?:and|&|aur)\s+(.+?)(?:\s+(?:please|karo|kholo|khol\s+do|lagao))?$",
+        raw,
+        re.I,
+    ) or re.match(
+        r"^(.+?)\s+(?:and|&|aur)\s+(.+?)\s+(?:ko\s+)?split\s*(?:view|screen)\s*(?:me|mein|m)?\s*(?:kholo|khol\s+do|lagao|karo|open\s+karo)?$",
+        raw,
+        re.I,
+    ) or re.match(
+        r"^(?:tile|put)\s+(.+?)\s+(?:and|&)\s+(.+?)\s+side\s+by\s+side$",
+        raw,
+        re.I,
+    )
+    if m_split:
+        left_a = m_split.group(1).strip(" ,.")[:60]
+        right_a = m_split.group(2).strip(" ,.")[:60]
+        if left_a and right_a:
+            return ParsedCommand(
+                intent="split_view",
+                pod_id=6,
+                argument=f"{left_a}|||{right_a}",
+                reply=f"Setting split view with {left_a} and {right_a}.",
+            )
+    # Open folder in VS Code (English + Hinglish)
+    m_vscode_folder = re.match(
+        r"^(?:open|launch)\s+(?:the\s+|my\s+)?(?:folder\s+)?(.+?)\s+(?:folder\s+|directory\s+)?in\s+(?:vs\s*code|visual\s+studio\s+code|code)$",
+        raw,
+        re.I,
+    ) or re.match(
+        r"^(?:vs\s*code|visual\s+studio\s+code|code)\s+(?:me|mein|m)\s+(?:folder\s+)?(.+?)\s+(?:folder\s+)?(?:kholo|khol\s+do|open\s+karo)$",
+        raw,
+        re.I,
+    )
+    if m_vscode_folder:
+        folder_arg = re.sub(r"^(?:the|my)\s+", "", m_vscode_folder.group(1).strip(), flags=re.I)
+        folder_arg = re.sub(r"\s+(?:folder|directory)$", "", folder_arg, flags=re.I).strip(" ,.")[:160]
+        if folder_arg:
+            return ParsedCommand(
+                intent="open_folder_vscode",
+                pod_id=14,
+                argument=folder_arg,
+                reply=f"Opening {folder_arg} in VS Code.",
+            )
     m_site_hi = re.match(r"^([a-z0-9.-]+)\s+(?:kholo|khol\s+do|open\s+karo)$", raw, re.I)
     if m_site_hi:
         target = m_site_hi.group(1).strip().lower()
@@ -203,9 +249,10 @@ def parse_command(s: Session, cfg: Settings, text: str) -> ParsedCommand:
                 "(like 'my favourite song', 'that task', 'what I just said', or 'today's target'). "
                 "Map the user's request to one allowlisted intent: "
                 "add_task, request_delete_task, pause, resume, sync_github, sync_codeforces, "
-                "sync_gmail, select_pod, brief, status, open_app, open_chrome_profile, "
-                "play_song, web_search, ask_ai, remember_fact, recall_fact, add_daily_target, "
+                "sync_gmail, select_pod, brief, status, open_app, open_website, split_view, open_folder_vscode, "
+                "open_chrome_profile, play_song, web_search, ask_ai, remember_fact, recall_fact, add_daily_target, "
                 "scroll, media_control, or unknown. "
+                "For split_view, format argument strictly as `left_app|||right_app`. "
                 "For remember_fact, format argument strictly as `key|||value`. "
                 "For play_song, use `youtube:<song name>` (or `youtube:__FAVOURITE__` for the saved favourite song). "
                 "For media_control, use `pause_media`, `resume_media`, `mute`, `unmute`, `vol_up`, or `vol_down`. "
@@ -290,6 +337,15 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
         reply = res.get("reply") or res.get("error", reply)
     elif intent == "open_website" and parsed.argument:
         res = mac_actions.open_website(parsed.argument)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "split_view" and "|||" in parsed.argument:
+        left_a, right_a = parsed.argument.split("|||", 1)
+        res = mac_actions.split_view(left_a, right_a)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "open_folder_vscode" and parsed.argument:
+        res = mac_actions.open_folder_in_vscode(parsed.argument)
         executed = bool(res.get("ok"))
         reply = res.get("reply") or res.get("error", reply)
     elif intent == "open_chrome_profile" and parsed.argument:
