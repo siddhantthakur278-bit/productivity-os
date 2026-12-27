@@ -889,6 +889,7 @@ function mount(root, adapter) {
     return "friendly";
   }
 
+  let speakCooldownUntil = 0;
   function speakAs(podId, text, onDone, emotion = "") {
     if (!("speechSynthesis" in window) || !text) { if (onDone) onDone(); return; }
     hush();
@@ -904,7 +905,15 @@ function mount(root, adapter) {
     const baseRate = 0.95 + ((id % 3) * 0.025);
     utt.pitch = Number(Math.max(0.96, Math.min(1.18, basePitch + mod.pitch)).toFixed(2));
     utt.rate = Number(Math.max(0.88, Math.min(1.08, baseRate + mod.rate)).toFixed(2));
-    if (onDone) utt.onend = onDone;
+    speakCooldownUntil = performance.now() + 30000;
+    utt.onend = () => {
+      speakCooldownUntil = performance.now() + 1200;
+      if (onDone) onDone();
+    };
+    utt.onerror = () => {
+      speakCooldownUntil = performance.now() + 400;
+      if (onDone) onDone();
+    };
     speechSynthesis.speak(utt);
   }
   function briefingText() {
@@ -1081,7 +1090,7 @@ function mount(root, adapter) {
     rec.interimResults = true;
     rec.onresult = async (ev) => {
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        if ("speechSynthesis" in window && speechSynthesis.speaking) continue;
+        if (("speechSynthesis" in window && speechSynthesis.speaking) || performance.now() < speakCooldownUntil) continue;
         const res = ev.results[i];
         const chunk = (res[0]?.transcript || "").trim();
         if (!chunk) continue;

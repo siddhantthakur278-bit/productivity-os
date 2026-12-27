@@ -98,6 +98,11 @@ def _rules_parse(text: str) -> ParsedCommand | None:
         song = m_play.group(1).strip()[:120]
         svc = (m_play.group(2) or "youtube").lower()
         return ParsedCommand(intent="play_song", pod_id=7, argument=f"{svc}:{song}", reply=f"Playing {song}.")
+    if re.search(r"\b(gaana|gana|ganna|song|music)\b", low) and re.search(r"\b(suna|sunao|bajao|baja|chalao|chala|play|laga|accha|achha|koi)\b", low):
+        cleaned = re.sub(r"\b(koi|ek|accha|achha|gaana|gana|ganna|suna|sunao|do|bajao|baja|chalao|chala|laga|play|karo|please)\b", "", raw, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        query = cleaned if len(cleaned) >= 2 else "trending hindi songs"
+        return ParsedCommand(intent="play_song", pod_id=7, argument=f"youtube:{query}", reply=f"Haan bilkul! {query} play kar rahi hoon.")
     m_prof = re.match(r"^open\s+(?:my\s+)?chrome\s+profile\s+(.+)$", raw, re.I)
     if m_prof:
         prof = m_prof.group(1).strip()[:60]

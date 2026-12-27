@@ -36,6 +36,14 @@ def test_web_search_command_parsing():
     assert parsed.pod_id == 15
 
 
+def test_hinglish_song_command_parsing():
+    parsed = commands._rules_parse("koi accha gaana suna do")
+    assert parsed is not None
+    assert parsed.intent == "play_song"
+    assert parsed.pod_id == 7
+    assert "trending hindi songs" in parsed.argument
+
+
 def test_command_api_endpoint(tmp_path):
     cfg = Settings(
         database_url=f"sqlite:///{tmp_path / 'cmd.db'}",
