@@ -855,12 +855,27 @@ function mount(root, adapter) {
   });
 
   const EMOTION_MOD = {
-    excited: { pitch: 0.14, rate: 0.08, label: "EXCITED" },
-    friendly: { pitch: 0.06, rate: 0.02, label: "FRIENDLY" },
-    calm: { pitch: -0.05, rate: -0.06, label: "CALM" },
-    focused: { pitch: -0.02, rate: 0.04, label: "FOCUSED" },
-    alert: { pitch: 0.10, rate: 0.10, label: "ALERT" },
+    excited: { pitch: 0.08, rate: 0.04, label: "EXCITED" },
+    friendly: { pitch: 0.03, rate: 0.00, label: "FRIENDLY" },
+    calm: { pitch: -0.02, rate: -0.05, label: "CALM" },
+    focused: { pitch: 0.00, rate: 0.02, label: "FOCUSED" },
+    alert: { pitch: 0.06, rate: 0.05, label: "ALERT" },
   };
+  const NOVELTY_VOICES_RE = /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|eddy|flo|fred|good news|grandma|grandpa|hysterical|jester|junior|kathy|organ|pipe organ|princess|ralph|reed|rocko|sandy|shelley|superstar|trinoids|whisper|wobble|zarvox|eloquence)\b/i;
+  const PREFERRED_FEMALE_VOICES = [
+    "samantha", "ava", "zoe", "allison", "serena", "veena", "karen", "moira",
+    "tessa", "kate", "fiona", "victoria", "martha", "google uk english female",
+    "google us english", "siri", "susan", "nicky", "rishi",
+  ];
+  function pickHumanFemaleVoices() {
+    const all = speechSynthesis.getVoices().filter((v) => v.lang && v.lang.toLowerCase().startsWith("en") && !NOVELTY_VOICES_RE.test(v.name));
+    const preferred = [];
+    for (const want of PREFERRED_FEMALE_VOICES) {
+      const match = all.find((v) => v.name.toLowerCase().includes(want) && !preferred.includes(v));
+      if (match) preferred.push(match);
+    }
+    return preferred.length ? preferred : all;
+  }
   function detectEmotion(text, intent = "") {
     const low = String(text || "").toLowerCase();
     if (intent === "request_delete_task" || /\b(alert|warning|failed|error|security|leak|burnout|low attendance|blocked|approval)\b/.test(low)) return "alert";
@@ -877,13 +892,13 @@ function mount(root, adapter) {
     const id = Math.max(1, Math.min(20, Number(podId) || 6));
     const emoKey = emotion || detectEmotion(text);
     const mod = EMOTION_MOD[emoKey] || EMOTION_MOD.friendly;
-    const voices = speechSynthesis.getVoices().filter((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
+    const voices = pickHumanFemaleVoices();
     if (voices.length) utt.voice = voices[(id - 1) % voices.length];
-    // Distinct base pitch & rate per pod + emotion modulation (clamped safely)
-    const basePitch = 0.78 + ((id * 7) % 10) * 0.055;
-    const baseRate = 0.90 + ((id * 3) % 7) * 0.045;
-    utt.pitch = Number(Math.max(0.6, Math.min(1.5, basePitch + mod.pitch)).toFixed(2));
-    utt.rate = Number(Math.max(0.75, Math.min(1.35, baseRate + mod.rate)).toFixed(2));
+    // Warm, natural human pitch & rate range (avoids alien/robotic distortion)
+    const basePitch = 1.02 + ((id % 4) * 0.03);
+    const baseRate = 0.95 + ((id % 3) * 0.025);
+    utt.pitch = Number(Math.max(0.96, Math.min(1.18, basePitch + mod.pitch)).toFixed(2));
+    utt.rate = Number(Math.max(0.88, Math.min(1.08, baseRate + mod.rate)).toFixed(2));
     if (onDone) utt.onend = onDone;
     speechSynthesis.speak(utt);
   }
