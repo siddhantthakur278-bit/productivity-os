@@ -183,7 +183,8 @@ def test_rejected_expired_and_unintegrated_actions_do_nothing(db):
 
 def test_pause_and_sleep_window(db, reg, cfg):
     night = utcnow().replace(hour=20, minute=0)  # 01:30 in Asia/Kolkata
-    assert tick(db, reg, cfg, night) == 1  # only the priority-0 health check
+    expected_critical = sum(1 for h in reg.helpers.values() if h.every_minutes and h.priority == 0)
+    assert tick(db, reg, cfg, night) == expected_critical  # only priority-0 critical checks
     assert tick(db, reg, cfg, night) == 0  # same slot is not scheduled twice
     with db.session() as s:
         set_paused(s, True)

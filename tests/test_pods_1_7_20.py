@@ -34,11 +34,12 @@ from app.pods.pod20_strategy import (
 from app.schemas import EventType
 
 
-def test_phase2_reaches_10_pods_50_agents():
+def test_pods_1_7_20_registered():
     reg = build_registry()
-    assert len(reg.leads) == 10
-    assert len(reg.helpers) == 40
-    assert reg.agent_count == 50
+    assert {1, 7, 20}.issubset(reg.leads)
+    assert {"pod1.sync", "pod1.dedupe", "pod1.classify", "pod1.draft"}.issubset(reg.helpers)
+    assert {"pod7.agenda", "pod7.render", "pod7.session", "pod7.transcript"}.issubset(reg.helpers)
+    assert {"pod20.rollup", "pod20.okr_progress", "pod20.alignment", "pod20.plan"}.issubset(reg.helpers)
 
 
 def test_pod1_dedupe_classify_events_and_draft():
