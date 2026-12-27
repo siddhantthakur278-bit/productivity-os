@@ -20,6 +20,11 @@ class Settings:
     log_retention_days: int = field(default_factory=lambda: _int("LOG_RETENTION_DAYS", 30))
     daily_llm_budget_usd: float = field(default_factory=lambda: float(os.environ.get("DAILY_LLM_BUDGET_USD", "0.50")))
     monthly_llm_budget_usd: float = field(default_factory=lambda: float(os.environ.get("MONTHLY_LLM_BUDGET_USD", "15.0")))
+    github_username: str = field(default_factory=lambda: os.environ.get("GITHUB_USERNAME", ""))
+    github_token: str = field(default_factory=lambda: os.environ.get("GITHUB_TOKEN", ""))
+    codeforces_handle: str = field(default_factory=lambda: os.environ.get("CODEFORCES_HANDLE", ""))
+    google_client_id: str = field(default_factory=lambda: os.environ.get("GOOGLE_CLIENT_ID", ""))
+    google_client_secret: str = field(default_factory=lambda: os.environ.get("GOOGLE_CLIENT_SECRET", ""))
 
 
 settings = Settings()

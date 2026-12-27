@@ -9,6 +9,8 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from . import approvals, briefings, events, llm, models as m, queue
+from .integrations import IntegrationError
+from .integrations.live_sync import sync_codeforces, sync_github
 from .config import Settings
 from .db import Database, utcnow
 from .pods import build_registry
@@ -182,6 +184,26 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     def get_budget():
         with db.session() as s:
             return llm.budget_status(s, cfg)
+
+    @app.post("/sync/github", dependencies=guard)
+    def run_github_sync():
+        try:
+            with db.session() as s:
+                return sync_github(s, cfg)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        except IntegrationError as exc:
+            raise HTTPException(502, str(exc))
+
+    @app.post("/sync/codeforces", dependencies=guard)
+    def run_codeforces_sync():
+        try:
+            with db.session() as s:
+                return sync_codeforces(s, cfg)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        except IntegrationError as exc:
+            raise HTTPException(502, str(exc))
 
     @app.post("/helpers/{agent_id}/run", status_code=202, dependencies=guard)
     def run_helper(agent_id: str, request: Request):
