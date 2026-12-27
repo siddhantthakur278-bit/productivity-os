@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import os
 import signal
 import sys
 import time
@@ -56,7 +57,8 @@ def main() -> None:
         import uvicorn
 
         from .api import create_app
-        uvicorn.run(create_app(cfg), host="127.0.0.1" if len(sys.argv) < 3 else sys.argv[2], port=8000)
+        port = int(os.environ.get("PORT", "8000"))
+        uvicorn.run(create_app(cfg), host="127.0.0.1" if len(sys.argv) < 3 else sys.argv[2], port=port)
         return
     db, reg = Database(cfg.database_url), build_registry()
     if cmd == "init":

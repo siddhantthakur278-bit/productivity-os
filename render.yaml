@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: productivity-os-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -e .
+    startCommand: alembic upgrade head && python -m app init && python -m app api 0.0.0.0
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.7"
+      - key: TIMEZONE
+        value: Asia/Kolkata
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: DAILY_LLM_BUDGET_USD
+        value: "0.50"
+      - key: MONTHLY_LLM_BUDGET_USD
+        value: "15.0"
+      - key: DATABASE_URL
+        sync: false
+      - key: API_TOKEN
+        generateValue: true
+      - key: GITHUB_USERNAME
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: CODEFORCES_HANDLE
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REFRESH_TOKEN
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
