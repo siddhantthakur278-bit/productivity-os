@@ -1,0 +1,23 @@
+import os
+from dataclasses import dataclass, field
+
+
+def _int(name: str, default: int) -> int:
+    return int(os.environ.get(name, default))
+
+
+@dataclass
+class Settings:
+    database_url: str = field(default_factory=lambda: os.environ.get("DATABASE_URL", "sqlite:///./productivity.db"))
+    api_token: str = field(default_factory=lambda: os.environ.get("API_TOKEN", ""))
+    timezone: str = field(default_factory=lambda: os.environ.get("TIMEZONE", "Asia/Kolkata"))
+    worker_concurrency: int = field(default_factory=lambda: _int("WORKER_CONCURRENCY", 4))
+    memory_high_percent: int = field(default_factory=lambda: _int("MEMORY_HIGH_PERCENT", 85))
+    lease_seconds: int = field(default_factory=lambda: _int("LEASE_SECONDS", 30))
+    poll_seconds: float = field(default_factory=lambda: float(os.environ.get("POLL_SECONDS", "1")))
+    sleep_start: str = field(default_factory=lambda: os.environ.get("SLEEP_START", "23:00"))
+    sleep_end: str = field(default_factory=lambda: os.environ.get("SLEEP_END", "07:00"))
+    log_retention_days: int = field(default_factory=lambda: _int("LOG_RETENTION_DAYS", 30))
+
+
+settings = Settings()
