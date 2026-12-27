@@ -199,3 +199,32 @@ def test_close_other_tabs():
     assert _rules_parse("close other tabs in chrome").argument == "chrome"
     assert _rules_parse("close all other tabs in brave").argument == "brave"
     assert _rules_parse("chrome me baaki tabs band karo").argument == "chrome"
+
+
+def test_app_recording_loggy3():
+    from types import SimpleNamespace
+    from app.commands import _rules_parse
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return SimpleNamespace(stdout="CLICKED:Start Recording")
+
+    if not mac_actions.is_macos():
+        return
+
+    res = mac_actions.app_recording_action("loggy3", "start", run_fn=fake_run)
+    assert res["ok"] is True
+    assert res["app"] == "Loggy3"
+    assert calls[0][0] == ["open", "-a", "Loggy3"]
+    assert calls[1][0][0] == "osascript"
+    assert calls[1][1]["shell"] is False
+
+    p1 = _rules_parse("open loggy3 app and start the recording in it")
+    assert p1 is not None and p1.intent == "app_recording"
+    assert p1.argument == "loggy3|||start"
+
+    p2 = _rules_parse("loggy3 me recording band karo")
+    assert p2 is not None and p2.intent == "app_recording"
+    assert p2.argument == "loggy3|||stop"

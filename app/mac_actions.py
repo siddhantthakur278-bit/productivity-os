@@ -40,6 +40,8 @@ ALLOWED_APPS: dict[str, str] = {
     "slack": "Slack",
     "discord": "Discord",
     "whatsapp": "WhatsApp",
+    "loggy": "Loggy3",
+    "loggy3": "Loggy3",
 }
 
 _SYSTEM_EVENTS_PROCESS: dict[str, str] = {
@@ -646,3 +648,105 @@ def close_other_tabs(browser: str = "chrome", *, run_fn=subprocess.run) -> dict[
             ),
         }
     return {"ok": True, "browser": resolved, "reply": f"Closed all other tabs in {resolved}."}
+
+
+def app_recording_action(app_name: str, action: str = "start", *, run_fn=subprocess.run) -> dict[str, Any]:
+    """Open an installed recorder app (e.g. Loggy3) and click its Start/Stop Recording button via Accessibility."""
+    if not is_macos():
+        return {"ok": False, "error": "App recording control is only available on your local Mac."}
+    cleaned = re.sub(r"\s+app$", "", app_name.strip(), flags=re.I)
+    resolved = _find_installed_app(cleaned)
+    if not resolved:
+        return {"ok": False, "error": f"No installed macOS app named '{cleaned}' found."}
+    act = action.strip().lower()
+    if act not in ("start", "stop"):
+        return {"ok": False, "error": "Action must be 'start' or 'stop'."}
+
+    _run(["open", "-a", resolved], run_fn=run_fn)
+    proc_name = _SYSTEM_EVENTS_PROCESS.get(resolved, resolved)
+    if act == "start":
+        targets = '{"start recording", "record", "start"}'
+    else:
+        targets = '{"stop recording", "stop"}'
+
+    script = (
+        f'tell application "{_as_escape(resolved)}" to activate\n'
+        "delay 1.0\n"
+        'tell application "System Events"\n'
+        f'  if not (exists process "{_as_escape(proc_name)}") then return "NO_PROCESS"\n'
+        f'  tell process "{_as_escape(proc_name)}"\n'
+        f"    set targets to {targets}\n"
+        "    if (count of windows) > 0 then\n"
+        "      repeat with w in windows\n"
+        "        try\n"
+        "          repeat with b in (every button of w)\n"
+        "            set bn to (name of b as text)\n"
+        "            if bn is not \"missing value\" then\n"
+        "              repeat with t in targets\n"
+        "                if bn contains t then\n"
+        "                  click b\n"
+        '                  return "CLICKED:" & bn\n'
+        "                end if\n"
+        "              end repeat\n"
+        "            end if\n"
+        "          end repeat\n"
+        "        end try\n"
+        "        try\n"
+        "          repeat with g in (every group of w)\n"
+        "            repeat with b in (every button of g)\n"
+        "              set bn to (name of b as text)\n"
+        "              if bn is not \"missing value\" then\n"
+        "                repeat with t in targets\n"
+        "                  if bn contains t then\n"
+        "                    click b\n"
+        '                    return "CLICKED:" & bn\n'
+        "                  end if\n"
+        "                end repeat\n"
+        "              end if\n"
+        "            end repeat\n"
+        "          end repeat\n"
+        "        end try\n"
+        "      end repeat\n"
+        "    end if\n"
+        "    try\n"
+        "      repeat with mb in (every menu bar item of menu bar 1)\n"
+        "        repeat with mi in (every menu item of menu 1 of mb)\n"
+        "          set mn to (name of mi as text)\n"
+        "          if mn is not \"missing value\" then\n"
+        "            repeat with t in targets\n"
+        "              if mn contains t then\n"
+        "                click mi\n"
+        '                return "CLICKED_MENU:" & mn\n'
+        "              end if\n"
+        "            end repeat\n"
+        "          end if\n"
+        "        end repeat\n"
+        "      end repeat\n"
+        "    end try\n"
+        '    return "NOT_FOUND"\n'
+        "  end tell\n"
+        "end tell"
+    )
+    try:
+        proc = run_fn(["osascript", "-e", script], check=True, shell=False, capture_output=True, text=True, timeout=15)
+        out = (getattr(proc, "stdout", "") or "").strip()
+    except subprocess.CalledProcessError:
+        return {
+            "ok": False,
+            "app": resolved,
+            "error": (
+                f"Opened {resolved}, but clicking {act} recording needs Accessibility permission "
+                "(System Settings → Privacy & Security → Accessibility)."
+            ),
+        }
+    if out.startswith("CLICKED"):
+        return {"ok": True, "app": resolved, "action": act, "reply": f"Opened {resolved} and clicked {act} recording."}
+    return {
+        "ok": False,
+        "app": resolved,
+        "action": act,
+        "error": (
+            f"Opened {resolved}, but could not find a '{act} recording' button automatically via Accessibility. "
+            "Check Accessibility permission or click it in the app window."
+        ),
+    }

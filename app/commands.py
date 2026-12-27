@@ -51,6 +51,7 @@ IntentName = Literal[
     "read_clipboard",
     "take_screenshot",
     "close_other_tabs",
+    "app_recording",
     "unknown",
 ]
 
@@ -213,9 +214,51 @@ def _rules_parse(text: str) -> ParsedCommand | None:
         return ParsedCommand(intent="accessibility_action", pod_id=6, argument="open_accessibility_settings", reply="Opening Accessibility settings.")
     if re.search(r"\b(?:open\s+)?zoom\s+settings\b", low):
         return ParsedCommand(intent="accessibility_action", pod_id=6, argument="open_zoom_settings", reply="Opening Zoom settings.")
+    # Open recorder app & start/stop recording (e.g. "open loggy3 app and start the recording in it")
+    m_rec_open = re.search(
+        r"\b(?:open|launch)\s+([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s+(?:and|aur)\s+(start|stop)\s+(?:the\s+)?recording\b",
+        raw,
+        re.I,
+    ) or re.search(
+        r"\b([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s+(?:kholo|khol\s+do)\s+(?:aur|and)\s+recording\s+(start|stop|shuru|band)\b",
+        raw,
+        re.I,
+    )
+    if m_rec_open:
+        app_target = m_rec_open.group(1).strip()
+        raw_act = m_rec_open.group(2).strip().lower()
+        act = "stop" if raw_act in ("stop", "band") else "start"
+        return ParsedCommand(
+            intent="app_recording",
+            pod_id=6,
+            argument=f"{app_target}|||{act}",
+            reply=f"Opening {app_target} to {act} recording.",
+        )
+    m_rec_in = re.search(
+        r"\b(start|stop)\s+(?:the\s+)?recording\s+(?:in|on)\s+([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s*$",
+        raw,
+        re.I,
+    ) or re.search(
+        r"\b([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s+(?:me|mein|m)\s+recording\s+(start|stop|shuru|band)\b",
+        raw,
+        re.I,
+    )
+    if m_rec_in:
+        g1, g2 = m_rec_in.group(1).strip(), m_rec_in.group(2).strip()
+        if g1.lower() in ("start", "stop"):
+            act, app_target = g1.lower(), g2
+        else:
+            app_target = g1
+            act = "stop" if g2.lower() in ("stop", "band") else "start"
+        return ParsedCommand(
+            intent="app_recording",
+            pod_id=6,
+            argument=f"{app_target}|||{act}",
+            reply=f"{act.title()}ing recording in {app_target}.",
+        )
     m_open = re.match(r"^(?:open|launch)\s+(?:the\s+)?(?:website\s+|site\s+)?(.+)$", raw, re.I)
     if m_open:
-        target = m_open.group(1).strip()[:120]
+        target = re.sub(r"\s+app$", "", m_open.group(1).strip(), flags=re.I)[:120]
         low_t = target.lower().removeprefix("https://").removeprefix("http://").removeprefix("www.").rstrip("/")
         if low_t in mac_actions.ALLOWED_WEBSITES or (mac_actions._DOMAIN_RE.match(low_t) and " " not in low_t):
             return ParsedCommand(intent="open_website", pod_id=15, argument=low_t, reply=f"Opening {low_t}.")
@@ -350,7 +393,7 @@ def parse_command(s: Session, cfg: Settings, text: str) -> ParsedCommand:
                 "sync_gmail, select_pod, brief, status, open_app, open_website, split_view, open_folder_vscode, "
                 "open_chrome_profile, play_song, web_search, ask_ai, remember_fact, recall_fact, add_daily_target, "
                 "scroll, media_control, window_action, accessibility_action, editing_action, "
-                "read_clipboard, take_screenshot, close_other_tabs, or unknown. "
+                "read_clipboard, take_screenshot, close_other_tabs, app_recording, or unknown. "
                 "For split_view, format argument strictly as `left_app|||right_app`. "
                 "For remember_fact, format argument strictly as `key|||value`. "
                 "For play_song, use `youtube:<song name>` (or `youtube:__FAVOURITE__` for the saved favourite song). "
@@ -588,6 +631,11 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
         reply = res.get("reply") or res.get("error", reply)
     elif intent == "close_other_tabs":
         res = mac_actions.close_other_tabs(parsed.argument or "chrome")
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "app_recording" and "|||" in parsed.argument:
+        app_target, act = parsed.argument.split("|||", 1)
+        res = mac_actions.app_recording_action(app_target, act)
         executed = bool(res.get("ok"))
         reply = res.get("reply") or res.get("error", reply)
 
