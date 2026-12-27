@@ -1,0 +1,232 @@
+import hmac
+from datetime import date
+from typing import Annotated
+
+import psutil
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
+
+from . import approvals, events, models as m, queue
+from .config import Settings
+from .db import Database, utcnow
+from .pods import build_registry
+from .state import is_paused, set_paused
+
+
+class In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class TaskIn(In):
+    title: str = Field(min_length=1, max_length=200)
+    kind: str = Field("task", pattern="^(task|idea)$")
+    due_at: AwareDatetime | None = None
+    estimate_minutes: int = Field(60, ge=5, le=2400)
+    importance: int = Field(3, ge=1, le=5)
+    effort: int = Field(3, ge=1, le=5)
+
+
+class CourseIn(In):
+    code: str = Field(min_length=1, max_length=20)
+    name: str = Field(min_length=1, max_length=120)
+    required_percent: int = Field(75, ge=0, le=100)
+
+
+class AttendanceIn(In):
+    course_id: int
+    session_date: date
+    session_no: int = Field(1, ge=1, le=20)
+    present: bool
+
+
+class AssignmentIn(In):
+    course_id: int
+    title: str = Field(min_length=1, max_length=200)
+    due_at: AwareDatetime
+
+
+class ExamIn(In):
+    course_id: int
+    title: str = Field(min_length=1, max_length=120)
+    starts_at: AwareDatetime
+
+
+class Decision(In):
+    approve: bool
+    payload_hash: str
+
+
+class Pause(In):
+    paused: bool
+
+
+def row(obj) -> dict:
+    return {c.name: getattr(obj, c.name) for c in obj.__table__.columns}
+
+
+def create_app(cfg: Settings | None = None) -> FastAPI:
+    cfg = cfg or Settings()
+    if len(cfg.api_token) < 16:
+        raise RuntimeError("Set API_TOKEN to a random value of at least 16 characters")
+    db, reg = Database(cfg.database_url), build_registry()
+
+    def auth(authorization: Annotated[str, Header()] = ""):
+        if not hmac.compare_digest(authorization.encode(), f"Bearer {cfg.api_token}".encode()):
+            raise HTTPException(401, "invalid token")
+
+    app = FastAPI(title="Productivity OS", version="0.1.0")
+    guard = [Depends(auth)]
+
+    @app.get("/health")
+    def health():
+        with db.session() as s:
+            s.execute(text("select 1"))
+        return {"status": "ok"}
+
+    def add(obj):
+        try:
+            with db.session() as s:
+                s.add(obj)
+                s.flush()
+                return row(obj)
+        except IntegrityError:
+            raise HTTPException(409, "duplicate, or the referenced record does not exist")
+
+    @app.post("/tasks", status_code=201, dependencies=guard)
+    def add_task(body: TaskIn):
+        return add(m.UserTask(**body.model_dump()))
+
+    @app.post("/tasks/{task_id}/done", dependencies=guard)
+    def done(task_id: int):
+        with db.session() as s:
+            task = s.get(m.UserTask, task_id)
+            if not task:
+                raise HTTPException(404)
+            task.done, task.completed_at = True, task.completed_at or utcnow()
+            return row(task)
+
+    @app.delete("/tasks/{task_id}", status_code=202, dependencies=guard)
+    def delete_task(task_id: int):
+        with db.session() as s:
+            task = s.get(m.UserTask, task_id)
+            if not task:
+                raise HTTPException(404)
+            return row(approvals.request(s, "delete_data", {"table": "user_tasks", "id": task_id},
+                                         f"Delete task: {task.title}"))
+
+    @app.post("/courses", status_code=201, dependencies=guard)
+    def add_course(body: CourseIn):
+        return add(m.Course(**body.model_dump()))
+
+    @app.post("/attendance", status_code=201, dependencies=guard)
+    def add_attendance(body: AttendanceIn):
+        return add(m.Attendance(**body.model_dump()))
+
+    @app.post("/assignments", status_code=201, dependencies=guard)
+    def add_assignment(body: AssignmentIn):
+        return add(m.Assignment(**body.model_dump()))
+
+    @app.post("/assignments/{assignment_id}/submitted", dependencies=guard)
+    def submitted(assignment_id: int):
+        with db.session() as s:
+            a = s.get(m.Assignment, assignment_id)
+            if not a:
+                raise HTTPException(404)
+            a.submitted = True
+            return row(a)
+
+    @app.post("/exams", status_code=201, dependencies=guard)
+    def add_exam(body: ExamIn):
+        return add(m.Exam(**body.model_dump()))
+
+    @app.get("/overview", dependencies=guard)
+    def overview():
+        with db.session() as s:
+            def latest(agent):
+                job = s.scalars(select(m.Job).where(m.Job.agent_id == agent, m.Job.status == "succeeded")
+                                .order_by(m.Job.finished_at.desc()).limit(1)).first()
+                return job.result if job else None
+
+            blocks = s.execute(select(m.ScheduleBlock, m.UserTask.title).join(m.UserTask)
+                               .where(m.ScheduleBlock.ends_at > utcnow(), m.UserTask.done.is_(False))
+                               .order_by(m.ScheduleBlock.starts_at).limit(30)).all()
+            return {
+                "paused": is_paused(s),
+                "agents": {"leads": len(reg.leads), "helpers": len(reg.helpers), "total": reg.agent_count},
+                "memory_percent": psutil.virtual_memory().percent,
+                "disk_percent": psutil.disk_usage(".").percent,
+                "jobs": dict(s.execute(select(m.Job.status, func.count()).group_by(m.Job.status)).all()),
+                "tasks": [row(t) for t in s.scalars(select(m.UserTask).where(m.UserTask.done.is_(False))
+                                                    .order_by(m.UserTask.due_at, m.UserTask.id).limit(50))],
+                "schedule": [{**row(b), "title": t} for b, t in blocks],
+                "attendance": latest("pod8.attendance"),
+                "conflicts": latest("pod2.conflicts"),
+                "approvals": [row(a) for a in s.scalars(select(m.Approval).where(m.Approval.status == "pending"))],
+                "events": [row(e) for e in s.scalars(select(m.Event).order_by(m.Event.created_at.desc()).limit(10))],
+                "dead_jobs": [row(j) for j in s.scalars(select(m.Job).where(m.Job.status == "dead").limit(20))],
+            }
+
+    @app.get("/agents", dependencies=guard)
+    def agents():
+        with db.session() as s:
+            return [row(a) for a in s.scalars(select(m.Agent).order_by(m.Agent.id))]
+
+    @app.post("/helpers/{agent_id}/run", status_code=202, dependencies=guard)
+    def run_helper(agent_id: str, request: Request):
+        h = reg.helpers.get(agent_id)
+        if not h:
+            raise HTTPException(404)
+        key = request.headers.get("Idempotency-Key") or str(utcnow().timestamp())
+        with db.session() as s:
+            job_id = queue.enqueue(s, h.id, f"manual:{h.id}:{key}"[:160], priority=h.priority,
+                                   max_attempts=h.max_attempts)
+        return {"job_id": job_id, "duplicate": job_id is None}
+
+    @app.post("/jobs/{job_id}/cancel", dependencies=guard)
+    def cancel(job_id: int):
+        with db.session() as s:
+            status = queue.cancel(s, job_id)
+        if status is None:
+            raise HTTPException(404)
+        return {"status": status}
+
+    @app.post("/jobs/{job_id}/replay", dependencies=guard)
+    def replay_job(job_id: int):
+        with db.session() as s:
+            if not queue.replay(s, job_id):
+                raise HTTPException(409, "only dead jobs can be replayed")
+        return {"status": "queued"}
+
+    @app.post("/events", status_code=202, dependencies=guard)
+    def ingest(body: dict):
+        with db.session() as s:
+            status = events.ingest(s, reg, body)
+        if status == "rejected":
+            raise HTTPException(422, "invalid envelope; stored in dead_events")
+        return {"status": status}
+
+    @app.post("/events/{event_id}/replay", dependencies=guard)
+    def replay_event(event_id: str):
+        with db.session() as s:
+            count = events.replay(s, reg, event_id)
+        if count is None:
+            raise HTTPException(404)
+        return {"jobs_enqueued": count}
+
+    @app.post("/approvals/{approval_id}/decision", dependencies=guard)
+    def decide(approval_id: int, body: Decision):
+        with db.session() as s:
+            status = approvals.decide(s, approval_id, body.approve, body.payload_hash)
+        if status in ("not_found", "already_decided", "payload_mismatch"):
+            raise HTTPException(404 if status == "not_found" else 409, status)
+        return {"status": status}
+
+    @app.put("/automation", dependencies=guard)
+    def pause(body: Pause):
+        with db.session() as s:
+            set_paused(s, body.paused)
+        return {"paused": body.paused}
+
+    return app
