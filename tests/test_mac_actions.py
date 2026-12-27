@@ -32,6 +32,16 @@ def test_play_song_and_chrome_profile_and_scroll():
     assert s["ok"] is True
     assert "open.spotify.com/search/Believer" in calls[-1][0][1]
 
+    import httpx
+
+    def yt_handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text='{"videoId":"dQw4w9WgXcQ"}')
+
+    yt = mac_actions.play_song("Believer", service="youtube", run_fn=fake_run, transport=httpx.MockTransport(yt_handler))
+    assert yt["ok"] is True
+    assert yt["direct_play"] is True
+    assert yt["url"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ&autoplay=1"
+
     p = mac_actions.open_chrome_profile("Profile 1", run_fn=fake_run)
     assert p["ok"] is True
     assert "--profile-directory=Profile 1" in calls[-1][0]

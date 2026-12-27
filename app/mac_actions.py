@@ -7,9 +7,12 @@ Security guarantees:
 """
 from pathlib import Path
 import platform
+import re
 import subprocess
 from typing import Any
 from urllib.parse import quote_plus
+
+import httpx
 
 ALLOWED_APPS: dict[str, str] = {
     "chrome": "Google Chrome",
@@ -93,19 +96,56 @@ def open_chrome_profile(profile_dir: str, url: str = "https://www.google.com", *
     return {"ok": True, "profile": safe_profile, "url": url, "reply": f"Opened Chrome profile {safe_profile}."}
 
 
-def play_song(query: str, *, service: str = "youtube", run_fn=subprocess.run) -> dict[str, Any]:
+_YT_VIDEO_ID_RE = re.compile(r'"videoId":"([A-Za-z0-9_-]{11})"')
+
+
+def resolve_first_youtube_video(
+    query: str,
+    *,
+    timeout_seconds: float = 6.0,
+    transport: httpx.BaseTransport | None = None,
+) -> str | None:
+    """Return the first YouTube video watch URL for a song query, or None if unavailable."""
+    try:
+        headers = {"User-Agent": "Mozilla/5.0 ProductivityOS/1.0"}
+        with httpx.Client(timeout=timeout_seconds, headers=headers, transport=transport, follow_redirects=True) as client:
+            resp = client.get("https://www.youtube.com/results", params={"search_query": query})
+        if resp.status_code >= 400:
+            return None
+        match = _YT_VIDEO_ID_RE.search(resp.text)
+        if not match:
+            return None
+        return f"https://www.youtube.com/watch?v={match.group(1)}&autoplay=1"
+    except httpx.HTTPError:
+        return None
+
+
+def play_song(
+    query: str,
+    *,
+    service: str = "youtube",
+    run_fn=subprocess.run,
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, Any]:
     if not is_macos():
         return {"ok": False, "error": "macOS desktop actions are only available on your local Mac."}
     cleaned = query.strip()[:120]
     if not cleaned:
         return {"ok": False, "error": "Please tell me which song to play."}
     encoded = quote_plus(cleaned)
+    direct_url: str | None = None
     if service == "spotify":
         url = f"https://open.spotify.com/search/{encoded}"
     else:
-        url = f"https://music.youtube.com/search?q={encoded}"
+        direct_url = resolve_first_youtube_video(cleaned, transport=transport)
+        url = direct_url or f"https://music.youtube.com/search?q={encoded}"
     _run(["open", url], run_fn=run_fn)
-    return {"ok": True, "song": cleaned, "url": url, "reply": f"Searching and opening {cleaned} on {service.title()}."}
+    msg = (
+        f"Playing {cleaned} directly on YouTube!"
+        if direct_url
+        else f"Searching and opening {cleaned} on {service.title()}."
+    )
+    return {"ok": True, "song": cleaned, "url": url, "direct_play": bool(direct_url), "reply": msg}
 
 
 def web_search(query: str, *, run_fn=subprocess.run) -> dict[str, Any]:
