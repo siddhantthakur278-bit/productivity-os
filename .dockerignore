@@ -1,0 +1,8 @@
+.env*
+web
+tests
+backups
+*.db*
+__pycache__
+.git
+*.key
