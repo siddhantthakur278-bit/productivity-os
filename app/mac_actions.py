@@ -42,6 +42,12 @@ ALLOWED_APPS: dict[str, str] = {
     "whatsapp": "WhatsApp",
     "loggy": "Loggy3",
     "loggy3": "Loggy3",
+    "loggy 3": "Loggy3",
+    "logi": "Loggy3",
+    "logi3": "Loggy3",
+    "logi 3": "Loggy3",
+    "logie3": "Loggy3",
+    "logie 3": "Loggy3",
 }
 
 _SYSTEM_EVENTS_PROCESS: dict[str, str] = {
@@ -65,12 +71,15 @@ def _find_installed_app(name: str) -> str | None:
         Path("/System/Applications/Utilities"),
         Path.home() / "Applications",
     )
+    cleaned_compact = re.sub(r"[\s_-]+", "", cleaned)
     for directory in app_dirs:
         if not directory.is_dir():
             continue
         for entry in directory.iterdir():
-            if entry.suffix == ".app" and entry.stem.lower() == cleaned:
-                return entry.stem
+            if entry.suffix == ".app":
+                stem_low = entry.stem.lower()
+                if stem_low == cleaned or re.sub(r"[\s_-]+", "", stem_low) == cleaned_compact:
+                    return entry.stem
     return None
 
 

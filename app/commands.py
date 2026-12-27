@@ -217,11 +217,11 @@ def _rules_parse(text: str) -> ParsedCommand | None:
         return ParsedCommand(intent="accessibility_action", pod_id=6, argument="open_zoom_settings", reply="Opening Zoom settings.")
     # Open recorder app & start/stop recording (e.g. "open loggy3 app and start the recording in it")
     m_rec_open = re.search(
-        r"\b(?:open|launch)\s+([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s+(?:and|aur)\s+(start|stop)\s+(?:the\s+)?recording\b",
+        r"\b(?:open|launch)\s+([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?(?:\s+(?:on|in)\s+(?:my|this)\s+mac)?\s+(?:and|aur)\s+(start|stop)\s+(?:the\s+)?recording\b",
         raw,
         re.I,
     ) or re.search(
-        r"\b([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s+(?:kholo|khol\s+do)\s+(?:aur|and)\s+recording\s+(start|stop|shuru|band)\b",
+        r"\b([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?(?:\s+(?:on|in)\s+(?:my|this)\s+mac)?\s+(?:kholo|khol\s+do)\s+(?:aur|and)\s+recording\s+(start|stop|shuru|band)\b",
         raw,
         re.I,
     )
@@ -259,11 +259,11 @@ def _rules_parse(text: str) -> ParsedCommand | None:
         )
     # Universal app UI click/action (works for ANY installed macOS app)
     m_ui_open = re.search(
-        r"\b(?:open|launch)\s+([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s+(?:and|aur)\s+(?:click|press|tap|start|stop|hit)\s+(?:the\s+|on\s+)?(.+?)(?:\s+button|\s+in\s+it)?\s*$",
+        r"\b(?:open|launch)\s+([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?(?:\s+(?:on|in)\s+(?:my|this)\s+mac)?\s+(?:and|aur)\s+(?:click|press|tap|start|stop|hit)\s+(?:the\s+|on\s+)?(.+?)(?:\s+button|\s+in\s+it)?\s*$",
         raw,
         re.I,
     ) or re.search(
-        r"\b([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?\s+(?:kholo|khol\s+do)\s+(?:aur|and)\s+(.+?)\s+(?:pe\s+|par\s+)?(?:click|press|tap|start|stop|chalu|band)\s*(?:karo)?\s*$",
+        r"\b([a-z0-9][a-z0-9 ._-]{0,40}?)(?:\s+app)?(?:\s+(?:on|in)\s+(?:my|this)\s+mac)?\s+(?:kholo|khol\s+do)\s+(?:aur|and)\s+(.+?)\s+(?:pe\s+|par\s+)?(?:click|press|tap|start|stop|chalu|band)\s*(?:karo)?\s*$",
         raw,
         re.I,
     )

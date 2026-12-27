@@ -266,3 +266,12 @@ def test_universal_app_ui_action():
     p3 = _rules_parse("notes kholo aur New Note pe click karo")
     assert p3 is not None and p3.intent == "app_ui_action"
     assert p3.argument == "notes|||New Note"
+
+    # Exact voice transcript reported by user ("logi 3" + "on my Mac" + "click on record")
+    p4 = _rules_parse("open logi 3 app on my Mac and click on record")
+    assert p4 is not None and p4.intent == "app_ui_action"
+    assert p4.argument == "logi 3|||record"
+
+    res_logi = mac_actions.app_ui_action("logi 3", "record", run_fn=fake_run)
+    assert res_logi["ok"] is True
+    assert res_logi["app"] == "Loggy3"
