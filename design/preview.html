@@ -889,10 +889,16 @@ function mount(root, adapter) {
     return "friendly";
   }
 
-  let speakCooldownUntil = 0;
+  let speakCooldownUntil = 0, wakePausedForSpeech = false;
   function speakAs(podId, text, onDone, emotion = "") {
     if (!("speechSynthesis" in window) || !text) { if (onDone) onDone(); return; }
     hush();
+    // Physically stop mic recognition while speaking so it can NEVER hear its own voice
+    if (wakeRec) {
+      wakePausedForSpeech = true;
+      try { wakeRec.abort(); } catch { /* ignore */ }
+      wakeRec = null;
+    }
     const utt = new SpeechSynthesisUtterance(text);
     utt.lang = "en-IN";
     const id = Math.max(1, Math.min(20, Number(podId) || 6));
@@ -906,14 +912,16 @@ function mount(root, adapter) {
     utt.pitch = Number(Math.max(0.96, Math.min(1.18, basePitch + mod.pitch)).toFixed(2));
     utt.rate = Number(Math.max(0.88, Math.min(1.08, baseRate + mod.rate)).toFixed(2));
     speakCooldownUntil = performance.now() + 30000;
-    utt.onend = () => {
-      speakCooldownUntil = performance.now() + 1200;
+    const finish = () => {
+      speakCooldownUntil = performance.now() + 800;
+      if (wakePausedForSpeech && wakeActive && alive) {
+        wakePausedForSpeech = false;
+        wakeRestartTimer = setTimeout(() => { if (wakeActive && alive) startWake(); }, 900);
+      }
       if (onDone) onDone();
     };
-    utt.onerror = () => {
-      speakCooldownUntil = performance.now() + 400;
-      if (onDone) onDone();
-    };
+    utt.onend = finish;
+    utt.onerror = finish;
     speechSynthesis.speak(utt);
   }
   function briefingText() {
@@ -1129,8 +1137,8 @@ function mount(root, adapter) {
     };
     rec.onend = () => {
       wakeRec = null;
-      if (wakeActive && alive) {
-        wakeRestartTimer = setTimeout(() => { if (wakeActive && alive) startWake(); }, 500);
+      if (wakeActive && alive && !wakePausedForSpeech) {
+        wakeRestartTimer = setTimeout(() => { if (wakeActive && alive && !wakePausedForSpeech) startWake(); }, 500);
       }
     };
     wakeRec = rec;
