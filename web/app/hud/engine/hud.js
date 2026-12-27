@@ -6,7 +6,7 @@ export function mount(root, adapter) {
   const wallpaper = new URLSearchParams(location.search).get("mode") === "wallpaper";
   const lite = reduced || wallpaper;
   const timers = [], cleanups = [], signatures = {}, seen = new Set();
-  let data = null, selected = 6, alive = true, raf = 0;
+  let data = null, selected = 6, alive = true, raf = 0, refreshing = false, lastOnlineAll = null;
 
   const el = (tag, props = {}, ...kids) => {
     const node = document.createElement(tag);
@@ -72,6 +72,7 @@ export function mount(root, adapter) {
   const input = el("input", { "aria-label": "Command", autocomplete: "off",
     placeholder: "command: brief · add <task> · course <code> <name> · sync gh · sync cf · pause · resume · pod <n> · theme" });
   const reply = el("div", { class: "dim", role: "status", "aria-live": "polite", text: "Press / for command · [ / ] to step pods · Esc to stop voice." });
+  const historyBox = el("div", { class: "history-box", hidden: "" });
   const form = el("form", {}, input, el("button", { type: "submit", text: "Run" }));
   const rain = el("canvas", { class: "rain", "aria-hidden": "true" });
   const micBtn = el("button", { type: "button", text: "Mic", title: "Speak a voice command" });
@@ -127,7 +128,7 @@ export function mount(root, adapter) {
     el("div", { class: "left col" }, approvals.box, attendance.box, telemetry.box, deadJobs.box, budgetPanel.box),
     el("div", { class: "mid col" }, orbit, detail.box, briefingsPanel.box),
     el("div", { class: "right col" }, schedule.box, tasks.box, events.box),
-    el("div", { class: "cmd panel" }, form, reply));
+    el("div", { class: "cmd panel" }, form, reply, historyBox));
   root.replaceChildren(rain, frame);
 
   // ---- actions
@@ -171,10 +172,26 @@ export function mount(root, adapter) {
       localStorage.setItem(LOG_KEY, JSON.stringify(items));
     } catch { /* storage full or blocked */ }
   }
+  function renderHistory() {
+    const items = loadLog().slice(-20).reverse();
+    const clearBtn = el("button", { type: "button", text: "Clear", onclick: () => {
+      try { localStorage.removeItem(LOG_KEY); } catch { /* ignore */ }
+      renderHistory();
+    } });
+    const rows = items.length
+      ? items.map((i) => el("div", { class: "row" },
+          el("div", { text: `${i.role === "user" ? "You" : `Pod ${i.pod_id}`}: ${i.text}` }),
+          el("div", { class: "dim", text: when(i.t) })))
+      : [el("div", { class: "row dim", text: "No saved conversation yet." })];
+    historyBox.replaceChildren(
+      el("div", { class: "row" }, el("span", { class: "tag", text: `Saved turns: ${loadLog().length}` }), clearBtn),
+      ...rows,
+    );
+  }
   logBtn.addEventListener("click", () => {
-    const items = loadLog().slice(-8);
-    if (!items.length) { reply.textContent = "No saved conversation yet."; return; }
-    reply.textContent = items.map((i) => `${i.role === "user" ? "You" : `Pod ${i.pod_id}`}: ${i.text}`).join(" | ");
+    const show = historyBox.hasAttribute("hidden");
+    if (show) { historyBox.removeAttribute("hidden"); renderHistory(); }
+    else { historyBox.setAttribute("hidden", ""); }
   });
 
   function speakAs(podId, text, onDone) {
@@ -288,9 +305,12 @@ export function mount(root, adapter) {
     reply.textContent = "Commands: brief, add <task>, course <code> <name>, sync gh, sync cf, pause, resume, pod <1-20>, theme.";
   }
 
-  function startListening() {
+  function startListening(fromAuto = false) {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { reply.textContent = "Speech recognition is unavailable in this browser. Use Safari or Chrome."; return; }
+    if (!SR) {
+      if (!fromAuto) reply.textContent = "Speech recognition is unavailable in this browser. Use Safari or Chrome.";
+      return;
+    }
     if (micBtn.disabled) return;
     const profile = getVoiceProfile();
     micBtn.disabled = true;
@@ -316,7 +336,13 @@ export function mount(root, adapter) {
         input.value = transcript;
         await submitNaturalCommand(transcript);
       };
-      rec.onerror = (ev) => { reply.textContent = `Voice error: ${ev.error}`; };
+      rec.onerror = (ev) => {
+        if (fromAuto && (ev.error === "not-allowed" || ev.error === "service-not-allowed")) {
+          reply.textContent = "Click Mic to speak a voice command.";
+        } else {
+          reply.textContent = `Voice error: ${ev.error}`;
+        }
+      };
       rec.onend = () => { micBtn.disabled = false; micBtn.textContent = "Mic"; };
       rec.start();
     } catch (e) {
@@ -325,7 +351,7 @@ export function mount(root, adapter) {
       micBtn.textContent = "Mic";
     }
   }
-  micBtn.addEventListener("click", startListening);
+  micBtn.addEventListener("click", () => startListening(false));
 
   // Auto-greet once on open in interactive mode (not passive wallpaper) and start listening
   let greeted = false;
@@ -335,8 +361,9 @@ export function mount(root, adapter) {
     const msg = `Welcome back. ${data.agents.total} agents online. How can I help you?`;
     reply.textContent = msg;
     saveLogTurn("agent", 6, msg);
+    if (!historyBox.hasAttribute("hidden")) renderHistory();
     speakAs(6, msg, () => {
-      if (alive) startListening();
+      if (alive) startListening(true);
     });
   }
 
@@ -392,14 +419,18 @@ export function mount(root, adapter) {
     pauseBtn.textContent = data.paused ? "Resume" : "Pause";
     orbit.parentElement.classList.toggle("paused", data.paused);
     coreCount.textContent = data.agents.total;
-    coreState.textContent = data.paused ? "paused" : data.agents.total >= 100 ? "all pods online" : "of 100 planned";
-    nodes.forEach((n, i) => {
-      const online = isOnline(PODS[i]);
-      n.classList.toggle("online", online);
-      n.classList.toggle("planned", !online);
-      n.setAttribute("aria-label", `Pod ${PODS[i].id}: ${PODS[i].name}${online ? "" : " (planned)"}`);
-    });
-    select(selected);
+    const onlineAll = data.agents.total >= 100;
+    coreState.textContent = data.paused ? "paused" : onlineAll ? "all pods online" : "of 100 planned";
+    if (lastOnlineAll !== onlineAll) {
+      lastOnlineAll = onlineAll;
+      nodes.forEach((n, i) => {
+        const online = isOnline(PODS[i]);
+        n.classList.toggle("online", online);
+        n.classList.toggle("planned", !online);
+        n.setAttribute("aria-label", `Pod ${PODS[i].id}: ${PODS[i].name}${online ? "" : " (planned)"}`);
+      });
+      select(selected);
+    }
 
     draw("approvals", data.approvals, approvals, (list) => list.map((a) => row(el("div", { text: a.summary }),
       el("div", {}, action("Approve", () => adapter.decide(a.id, true, a.payload_hash)), " ",
@@ -439,32 +470,39 @@ export function mount(root, adapter) {
   }
 
   async function refresh() {
+    if (refreshing || !alive) return;
+    refreshing = true;
     try {
-      const next = await adapter.overview();
+      const [ovRes, brRes, budRes] = await Promise.allSettled([
+        adapter.overview(),
+        adapter.getBriefings ? adapter.getBriefings() : Promise.resolve(null),
+        adapter.getBudget ? adapter.getBudget() : Promise.resolve(null),
+      ]);
       if (!alive) return;
-      data = next; render();
-      maybeAutoGreet();
-      if (adapter.getBriefings) {
-        const list = await adapter.getBriefings();
-        if (alive) {
-          draw("briefings", list, briefingsPanel, (items) => items.map((b) =>
-            row(el("div", {}, el("div", { text: b.title }), el("div", { class: "dim", text: b.summary })),
-              el("span", { class: "tag", text: `pod ${b.pod_id}` }))), "No briefings");
-        }
+      if (ovRes.status === "fulfilled") {
+        data = ovRes.value;
+        render();
+        maybeAutoGreet();
+      } else {
+        throw ovRes.reason;
       }
-      if (adapter.getBudget) {
-        const bud = await adapter.getBudget();
-        if (alive) {
-          draw("budget", bud, budgetPanel, (b) => [
-            meter(`Daily $${b.daily_spend_usd} / $${b.daily_budget_usd} (${b.daily_percent}%)`, b.daily_percent, b.daily_percent >= 90),
-            meter(`Monthly $${b.monthly_spend_usd} / $${b.monthly_budget_usd} (${b.monthly_percent}%)`, b.monthly_percent, b.monthly_percent >= 90),
-            row(el("div", { class: "dim", text: "Tier" }), el("span", { class: b.tier === "normal" ? "tag" : "tag warn", text: b.tier })),
-          ], "No budget data");
-        }
+      if (brRes.status === "fulfilled" && brRes.value) {
+        draw("briefings", brRes.value, briefingsPanel, (items) => items.map((b) =>
+          row(el("div", {}, el("div", { text: b.title }), el("div", { class: "dim", text: b.summary })),
+            el("span", { class: "tag", text: `pod ${b.pod_id}` }))), "No briefings");
+      }
+      if (budRes.status === "fulfilled" && budRes.value) {
+        draw("budget", budRes.value, budgetPanel, (b) => [
+          meter(`Daily $${b.daily_spend_usd} / $${b.daily_budget_usd} (${b.daily_percent}%)`, b.daily_percent, b.daily_percent >= 90),
+          meter(`Monthly $${b.monthly_spend_usd} / $${b.monthly_budget_usd} (${b.monthly_percent}%)`, b.monthly_percent, b.monthly_percent >= 90),
+          row(el("div", { class: "dim", text: "Tier" }), el("span", { class: b.tier === "normal" ? "tag" : "tag warn", text: b.tier })),
+        ], "No budget data");
       }
     } catch (e) {
       status.textContent = `link lost: ${e.message}${data ? " (showing last data)" : ""}`;
       status.className = "bad";
+    } finally {
+      refreshing = false;
     }
   }
 
