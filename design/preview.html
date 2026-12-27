@@ -863,18 +863,22 @@ function mount(root, adapter) {
   };
   const NOVELTY_VOICES_RE = /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|eddy|flo|fred|good news|grandma|grandpa|hysterical|jester|junior|kathy|organ|pipe organ|princess|ralph|reed|rocko|sandy|shelley|superstar|trinoids|whisper|wobble|zarvox|eloquence)\b/i;
   const PREFERRED_FEMALE_VOICES = [
-    "samantha", "ava", "zoe", "allison", "serena", "veena", "karen", "moira",
+    "veena", "lekha", "heera", "google हिन्दी", "google english (india)",
+    "india", "samantha", "ava", "zoe", "allison", "serena", "karen", "moira",
     "tessa", "kate", "fiona", "victoria", "martha", "google uk english female",
-    "google us english", "siri", "susan", "nicky", "rishi",
+    "google us english", "siri", "susan", "nicky",
   ];
   function pickHumanFemaleVoices() {
-    const all = speechSynthesis.getVoices().filter((v) => v.lang && v.lang.toLowerCase().startsWith("en") && !NOVELTY_VOICES_RE.test(v.name));
+    const all = speechSynthesis.getVoices().filter((v) => v.lang && /^(en|hi)/i.test(v.lang) && !NOVELTY_VOICES_RE.test(v.name));
+    const indian = all.filter((v) => /^(en-in|hi-in)/i.test(v.lang));
+    const pool = indian.length ? indian : all;
     const preferred = [];
     for (const want of PREFERRED_FEMALE_VOICES) {
-      const match = all.find((v) => v.name.toLowerCase().includes(want) && !preferred.includes(v));
+      const match = pool.find((v) => v.name.toLowerCase().includes(want) && !preferred.includes(v));
       if (match) preferred.push(match);
     }
-    return preferred.length ? preferred : all;
+    for (const v of indian) if (!preferred.includes(v)) preferred.push(v);
+    return preferred.length ? preferred : pool;
   }
   function detectEmotion(text, intent = "") {
     const low = String(text || "").toLowerCase();
@@ -889,6 +893,7 @@ function mount(root, adapter) {
     if (!("speechSynthesis" in window) || !text) { if (onDone) onDone(); return; }
     hush();
     const utt = new SpeechSynthesisUtterance(text);
+    utt.lang = "en-IN";
     const id = Math.max(1, Math.min(20, Number(podId) || 6));
     const emoKey = emotion || detectEmotion(text);
     const mod = EMOTION_MOD[emoKey] || EMOTION_MOD.friendly;
@@ -1077,7 +1082,7 @@ function mount(root, adapter) {
         if (!m) continue;
         const cmd = (m[1] || "").trim();
         if (!cmd) {
-          speakAs(6, "Yes, I am listening.", () => startListening(true), "friendly");
+          speakAs(6, "Haan bolo, main sun rahi hoon.", () => startListening(true), "friendly");
         } else {
           input.value = cmd;
           await submitNaturalCommand(cmd);
@@ -1107,7 +1112,7 @@ function mount(root, adapter) {
   function maybeAutoGreet() {
     if (greeted || wallpaper || adapter.demo) return;
     greeted = true;
-    const msg = `Welcome back. ${data.agents.total} agents online. How can I help you?`;
+    const msg = `Welcome back! Saare ${data.agents.total} agents online hain. Bolo, aaj kya help karoon?`;
     reply.textContent = msg;
     saveLogTurn("agent", 6, msg);
     if (!historyBox.hasAttribute("hidden")) renderHistory();
