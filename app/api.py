@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from . import approvals, events, models as m, queue
+from . import approvals, briefings, events, llm, models as m, queue
 from .config import Settings
 from .db import Database, utcnow
 from .pods import build_registry
@@ -172,6 +172,16 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     def agents():
         with db.session() as s:
             return [row(a) for a in s.scalars(select(m.Agent).order_by(m.Agent.id))]
+
+    @app.get("/briefings", dependencies=guard)
+    def get_briefings():
+        with db.session() as s:
+            return briefings.generate_briefings(s)
+
+    @app.get("/budget", dependencies=guard)
+    def get_budget():
+        with db.session() as s:
+            return llm.budget_status(s, cfg)
 
     @app.post("/helpers/{agent_id}/run", status_code=202, dependencies=guard)
     def run_helper(agent_id: str, request: Request):
