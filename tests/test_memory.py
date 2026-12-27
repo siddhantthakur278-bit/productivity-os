@@ -29,3 +29,6 @@ def test_memory_remembers_favourite_song_and_daily_target(db, reg):
 
         r5 = commands._rules_parse("pause karo gane ko")
         assert r5 is not None and r5.intent == "media_control" and r5.argument == "pause_media"
+
+        r6 = commands._rules_parse("jo mera favourite song hai jo Tumhen Yad Hai vah play karo")
+        assert r6 is not None and r6.intent == "play_song" and r6.argument == "youtube:__FAVOURITE__"

@@ -58,6 +58,9 @@ def _rules_parse(text: str) -> ParsedCommand | None:
     low = raw.lower()
     if not low:
         return ParsedCommand(intent="unknown", pod_id=6, reply="Say a command like brief, pause, sync mail, or add task.")
+    # Memory: play saved favourite song ("play my favourite song" / "mera favourite song play karo")
+    if re.search(r"\b(?:favourite|favorite|fav)\b", low) and re.search(r"\b(?:song|gaana|gana|gane|music)\b", low) and re.search(r"\b(?:play|bajao|baja|chalao|chala|suna|sunao|laga)\b", low):
+        return ParsedCommand(intent="play_song", pod_id=7, argument="youtube:__FAVOURITE__", reply="Tumhara favourite song play kar rahi hoon!")
     # Memory: recall personal preferences / facts (handles both English "what is my fav X" & Hinglish "mera fav X kaun sa hai")
     m_ask_fav = re.search(
         r"\b(?:what|which|tell\s+me)\b.{0,25}\b(?:my|mera|meri)\s+(?:favourite|favorite|fav)\s+([a-z0-9]{2,20})\b"
@@ -77,7 +80,7 @@ def _rules_parse(text: str) -> ParsedCommand | None:
     )
     if m_fav:
         k = f"favourite {m_fav.group(1).strip().lower()}"
-        v = m_fav.group(2).strip()[:200]
+        v = re.sub(r"\b(?:play\s+karo|vah\s+play\s+karo(?:\s+to)?|yaad\s+rakhna)\b.*$", "", m_fav.group(2), flags=re.I).strip(" ,.-")[:200]
         return ParsedCommand(intent="remember_fact", pod_id=9, argument=f"{k}|||{v}", reply=f"Yaad rakh liya! Tumhara {k} hai: {v}.")
     m_rem = re.match(r"^(?:remember\s+that|yaad\s+rakhna(?:\s+ki)?|note\s+that)\s+(.+)$", raw, re.I)
     if m_rem:
@@ -279,9 +282,18 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
             svc, song = parsed.argument.split(":", 1)
         else:
             svc, song = "youtube", parsed.argument
-        res = mac_actions.play_song(song, service=svc)
-        executed = bool(res.get("ok"))
-        reply = res.get("reply") or res.get("error", reply)
+        if song == "__FAVOURITE__" or re.search(r"\b(?:favourite|favorite|fav)\s+song\b", song, re.I):
+            hit = memory.find_fact(s, "favourite song")
+            if not hit:
+                reply = "Abhi tak tumne mujhe apna favourite song nahi bataya. Pehle bolo 'my favourite song is <naam>'."
+            else:
+                res = mac_actions.play_song(hit[1], service=svc)
+                executed = bool(res.get("ok"))
+                reply = f"Tumhara favourite song '{hit[1]}' play kar rahi hoon!" if executed else (res.get("error") or reply)
+        else:
+            res = mac_actions.play_song(song, service=svc)
+            executed = bool(res.get("ok"))
+            reply = res.get("reply") or res.get("error", reply)
     elif intent == "web_search" and parsed.argument:
         res = mac_actions.web_search(parsed.argument)
         executed = bool(res.get("ok"))
