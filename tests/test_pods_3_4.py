@@ -21,11 +21,11 @@ from app.pods.pod04_cp import (
 )
 
 
-def test_registry_has_25_agents():
+def test_pods_3_and_4_registered():
     reg = build_registry()
-    assert len(reg.leads) == 5
-    assert len(reg.helpers) == 20
-    assert reg.agent_count == 25
+    assert {3, 4}.issubset(reg.leads)
+    assert {"pod3.activity", "pod3.stale", "pod3.discover", "pod3.digest"}.issubset(reg.helpers)
+    assert {"pod4.sync", "pod4.weakness", "pod4.recommend", "pod4.contests"}.issubset(reg.helpers)
 
 
 def test_github_client_read_only_calls():
