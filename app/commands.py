@@ -58,9 +58,20 @@ def _rules_parse(text: str) -> ParsedCommand | None:
     low = raw.lower()
     if not low:
         return ParsedCommand(intent="unknown", pod_id=6, reply="Say a command like brief, pause, sync mail, or add task.")
+    # Memory: recall personal preferences / facts (handles both English "what is my fav X" & Hinglish "mera fav X kaun sa hai")
+    m_ask_fav = re.search(
+        r"\b(?:what|which|tell\s+me)\b.{0,25}\b(?:my|mera|meri)\s+(?:favourite|favorite|fav)\s+([a-z0-9]{2,20})\b"
+        r"|\b(?:my|mera|meri)\s+(?:favourite|favorite|fav)\s+([a-z0-9]{2,20})\b.*?\b(?:kya|kaun\s*sa|konsa|what|which|bata|batao|\?)\b",
+        raw,
+        re.I,
+    )
+    if m_ask_fav:
+        noun = (m_ask_fav.group(1) or m_ask_fav.group(2)).strip().lower()
+        k = f"favourite {noun}"
+        return ParsedCommand(intent="recall_fact", pod_id=9, argument=k, reply="")
     # Memory: save personal preferences / facts
     m_fav = re.match(
-        r"^(?:my\s+(?:favourite|favorite|fav)|mera\s+(?:favourite|favorite|fav))\s+([a-z0-9\s]{2,30}?)\s+(?:is|hai|=|:)\s*(.+)$",
+        r"^(?:my\s+(?:favourite|favorite|fav)|mera\s+(?:favourite|favorite|fav))\s+([a-z0-9]{2,20})\s+(?:is|hai|=|:)\s*(.+)$",
         raw,
         re.I,
     )
@@ -72,15 +83,6 @@ def _rules_parse(text: str) -> ParsedCommand | None:
     if m_rem:
         fact = m_rem.group(1).strip()[:200]
         return ParsedCommand(intent="remember_fact", pod_id=9, argument=f"note|||{fact}", reply=f"Yaad rakh liya: {fact}.")
-    # Memory: recall personal preferences / facts
-    m_ask_fav = re.match(
-        r"^(?:what\s+(?:is|was)\s+my\s+(?:favourite|favorite|fav)|mera\s+(?:favourite|favorite|fav))\s+([a-z0-9\s]{2,30}?)(?:\s+kya\s+hai|\?)?$",
-        raw,
-        re.I,
-    )
-    if m_ask_fav:
-        k = f"favourite {m_ask_fav.group(1).strip().lower()}"
-        return ParsedCommand(intent="recall_fact", pod_id=9, argument=k, reply="")
     # Daily targets / goals
     m_tgt = re.match(
         r"^(?:today(?:'s)?\s+(?:target|goal|plan)(?:\s+is)?|my\s+target(?:\s+today)?(?:\s+is)?|aaj\s+ka\s+target(?:\s+hai)?)\s*[:\-]?\s*(.+)$",
@@ -90,11 +92,11 @@ def _rules_parse(text: str) -> ParsedCommand | None:
     if m_tgt:
         target = m_tgt.group(1).strip()[:200]
         return ParsedCommand(intent="add_daily_target", pod_id=2, argument=target, reply=f"Aaj ka target save kar liya: {target}.")
-    if re.search(r"\b(pause|stop|band|rok|roko)\b.*\b(song|music|video|gaana|gana|youtube|spotify|track)\b", low) or re.search(r"\b(song|music|video|gaana|gana|youtube|spotify)\b.*\b(pause|stop|band|rok|roko)\b", low):
+    if re.search(r"\b(pause|stop|band|rok|roko)\b.*\b(song|music|video|videos|gaana|gana|gane|gaane|youtube|spotify|track)\b", low) or re.search(r"\b(song|music|video|videos|gaana|gana|gane|gaane|youtube|spotify)\b.*\b(pause|stop|band|rok|roko)\b", low):
         return ParsedCommand(intent="media_control", pod_id=7, argument="pause_media", reply="Song aur video pause kar rahi hoon.")
-    if re.search(r"\b(resume|continue|chalu)\b.*\b(song|music|video|gaana|gana|youtube|spotify|track)\b", low) or re.search(r"\b(song|music|video|gaana|gana|youtube|spotify)\b.*\b(resume|continue|chalu)\b", low):
+    if re.search(r"\b(resume|continue|chalu)\b.*\b(song|music|video|videos|gaana|gana|gane|gaane|youtube|spotify|track)\b", low) or re.search(r"\b(song|music|video|videos|gaana|gana|gane|gaane|youtube|spotify)\b.*\b(resume|continue|chalu)\b", low):
         return ParsedCommand(intent="media_control", pod_id=7, argument="resume_media", reply="Song aur video resume kar rahi hoon.")
-    if re.search(r"\b(pause|stop automation|freeze)\b", low):
+    if re.search(r"\b(pause\s+automation|stop\s+automation|freeze\s+system)\b", low):
         return ParsedCommand(intent="pause", pod_id=6, reply="Pausing automation now.")
     if re.search(r"\b(resume|start automation|unpause)\b", low):
         return ParsedCommand(intent="resume", pod_id=6, reply="Resuming automation now.")
@@ -196,7 +198,7 @@ def parse_command(s: Session, cfg: Settings, text: str) -> ParsedCommand:
             ),
             input_data={"command": text[:300], **memory.memory_context(s)},
             priority=2,
-            max_tokens=180,
+            max_tokens=350,
         )
         return res.data
     except (BudgetExceededError, ProviderUnavailableError):

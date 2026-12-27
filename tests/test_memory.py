@@ -22,3 +22,10 @@ def test_memory_remembers_favourite_song_and_daily_target(db, reg):
         assert ctx["saved_facts"]["favourite song"] == "Tum Hi Ho"
         assert "finish OS lab" in ctx["saved_facts"]["today_target"]
         assert len(ctx["recent_conversation"]) == 6
+
+        # Natural Hinglish recall and media pause
+        r4 = commands.execute_command(s, cfg, reg, "Tu mere ko yah Bata Mera favourite song kaun sa hai")
+        assert r4["intent"] == "recall_fact" and "Tum Hi Ho" in r4["reply"]
+
+        r5 = commands._rules_parse("pause karo gane ko")
+        assert r5 is not None and r5.intent == "media_control" and r5.argument == "pause_media"

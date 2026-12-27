@@ -175,6 +175,13 @@ def media_control(action: str, *, run_fn=subprocess.run) -> dict[str, Any]:
     if not is_macos():
         return {"ok": False, "error": "macOS desktop actions are only available on your local Mac."}
     act = action.strip().lower()
+    aliases = {
+        "pause": "pause_media",
+        "stop": "pause_media",
+        "resume": "resume_media",
+        "play": "resume_media",
+    }
+    act = aliases.get(act, act)
     scripts = {
         "mute": "set volume with output muted",
         "unmute": "set volume without output muted",
