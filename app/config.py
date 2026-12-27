@@ -29,6 +29,14 @@ class Settings:
     google_redirect_uri: str = field(
         default_factory=lambda: os.environ.get("GOOGLE_REDIRECT_URI", "http://127.0.0.1:8000/oauth/google/callback")
     )
+    gemini_api_key: str = field(default_factory=lambda: os.environ.get("GEMINI_API_KEY", ""))
+    gemini_model: str = field(default_factory=lambda: os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"))
+    gemini_input_cost_per_mtok: float = field(
+        default_factory=lambda: float(os.environ.get("GEMINI_INPUT_COST_PER_MTOK", "0.30"))
+    )
+    gemini_output_cost_per_mtok: float = field(
+        default_factory=lambda: float(os.environ.get("GEMINI_OUTPUT_COST_PER_MTOK", "2.50"))
+    )
 
 
 settings = Settings()

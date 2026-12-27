@@ -38,6 +38,9 @@ export async function syncGithub() {
 export async function syncCodeforces() {
   return post("/sync/codeforces");
 }
+export async function syncGmail() {
+  return post("/sync/gmail");
+}
 export async function addCourse(code: string, name: string, requiredPercent = 75) {
   return post("/courses", { code, name, required_percent: requiredPercent });
 }

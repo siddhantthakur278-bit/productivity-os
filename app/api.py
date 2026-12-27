@@ -1,7 +1,7 @@
 import hmac
 import html
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 import psutil
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -11,6 +11,9 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from . import approvals, briefings, events, llm, models as m, queue
+from .llm import BudgetExceededError, ProviderUnavailableError, build_gateway
+from .schemas import EventType, NewEvent
+from .security import wrap_untrusted
 from .integrations import IntegrationError
 from .integrations.gmail import (
     GMAIL_READONLY_SCOPE,
@@ -195,6 +198,81 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     def get_budget():
         with db.session() as s:
             return llm.budget_status(s, cfg)
+
+    @app.get("/llm/status", dependencies=guard)
+    def get_llm_status():
+        gw = build_gateway(cfg)
+        with db.session() as s:
+            return {
+                "configured": bool(gw.providers),
+                "providers": [{"name": p.name, "model": p.model} for p in gw.providers],
+                "budget": llm.budget_status(s, cfg),
+            }
+
+    class EmailClassOut(BaseModel):
+        category: Literal["interview", "deadline", "security", "newsletter", "other"]
+        summary: str = Field(max_length=160)
+
+    @app.post("/llm/classify-emails", dependencies=guard)
+    def classify_ambiguous_emails(limit: int = 10):
+        gw = build_gateway(cfg)
+        if not gw.providers:
+            raise HTTPException(400, "GEMINI_API_KEY is not configured")
+        updated = 0
+        emitted = 0
+        categories: dict[str, int] = {}
+        try:
+            with db.session() as s:
+                rows = s.scalars(
+                    select(m.EmailItem)
+                    .where(m.EmailItem.category == "ambiguous")
+                    .order_by(m.EmailItem.received_at.desc())
+                    .limit(max(1, min(limit, 25)))
+                ).all()
+                for item in rows:
+                    wrapped = wrap_untrusted("email", item.summary or "", max_chars=500)
+                    res = gw.complete(
+                        s,
+                        task="pod1.classify",
+                        schema=EmailClassOut,
+                        prompt=(
+                            "Classify this email summary into one category: "
+                            "interview, deadline, security, newsletter, or other. "
+                            "Return a concise 1-line summary."
+                        ),
+                        input_data={"subject_or_summary": wrapped["content"], "flagged": wrapped["flagged"]},
+                        priority=5,
+                        max_tokens=200,
+                    )
+                    item.category = res.data.category
+                    item.summary = res.data.summary or item.summary
+                    categories[res.data.category] = categories.get(res.data.category, 0) + 1
+                    updated += 1
+                    if res.data.category == "interview":
+                        events.emit(s, reg, NewEvent(
+                            event_type=EventType.INTERVIEW_DETECTED,
+                            source_pod=1,
+                            target_pods=[5, 7, 13],
+                            priority="high",
+                            payload={"provider_id": item.provider_id, "summary": item.summary},
+                            dedupe=f"email:interview:{item.provider_id}",
+                        ))
+                        emitted += 1
+                    elif res.data.category == "deadline":
+                        events.emit(s, reg, NewEvent(
+                            event_type=EventType.DEADLINE_APPROACHING,
+                            source_pod=1,
+                            target_pods=[6, 20],
+                            priority="normal",
+                            payload={"provider_id": item.provider_id, "summary": item.summary},
+                            dedupe=f"email:deadline:{item.provider_id}",
+                        ))
+                        emitted += 1
+        except BudgetExceededError as exc:
+            raise HTTPException(429, str(exc))
+        except ProviderUnavailableError as exc:
+            raise HTTPException(502, str(exc))
+        return {"classified": updated, "categories": categories, "events_emitted": emitted}
 
     @app.post("/sync/github", dependencies=guard)
     def run_github_sync():
