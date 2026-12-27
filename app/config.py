@@ -18,6 +18,8 @@ class Settings:
     sleep_start: str = field(default_factory=lambda: os.environ.get("SLEEP_START", "23:00"))
     sleep_end: str = field(default_factory=lambda: os.environ.get("SLEEP_END", "07:00"))
     log_retention_days: int = field(default_factory=lambda: _int("LOG_RETENTION_DAYS", 30))
+    daily_llm_budget_usd: float = field(default_factory=lambda: float(os.environ.get("DAILY_LLM_BUDGET_USD", "0.50")))
+    monthly_llm_budget_usd: float = field(default_factory=lambda: float(os.environ.get("MONTHLY_LLM_BUDGET_USD", "15.0")))
 
 
 settings = Settings()
