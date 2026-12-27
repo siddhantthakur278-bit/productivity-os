@@ -13,6 +13,8 @@ jobs:
           API_URL: ${{ secrets.RENDER_API_URL }}
           API_TOKEN: ${{ secrets.RENDER_API_TOKEN }}
         run: |
+          API_URL="$(printf '%s' "$API_URL" | xargs | sed 's:/*$::')"
+          API_TOKEN="$(printf '%s' "$API_TOKEN" | xargs)"
           if [ -z "$API_URL" ] || [ -z "$API_TOKEN" ]; then
             echo "Set RENDER_API_URL and RENDER_API_TOKEN in GitHub repository secrets to enable scheduled sync."
             exit 0
