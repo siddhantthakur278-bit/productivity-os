@@ -52,3 +52,12 @@ def test_play_song_and_chrome_profile_and_scroll():
     sc = mac_actions.scroll("down", run_fn=fake_run)
     assert sc["ok"] is True
     assert calls[-1][0][0] == "osascript"
+
+    ws = mac_actions.open_website("github", run_fn=fake_run)
+    assert ws["ok"] is True and ws["url"] == "https://github.com"
+
+    ws2 = mac_actions.open_website("reddit.com", run_fn=fake_run)
+    assert ws2["ok"] is True and ws2["url"] == "https://reddit.com"
+
+    ws_bad = mac_actions.open_website("127.0.0.1:8000", run_fn=fake_run)
+    assert ws_bad["ok"] is False

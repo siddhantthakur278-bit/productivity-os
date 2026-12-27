@@ -33,6 +33,7 @@ IntentName = Literal[
     "brief",
     "status",
     "open_app",
+    "open_website",
     "open_chrome_profile",
     "play_song",
     "web_search",
@@ -151,10 +152,18 @@ def _rules_parse(text: str) -> ParsedCommand | None:
     if m_prof:
         prof = m_prof.group(1).strip()[:60]
         return ParsedCommand(intent="open_chrome_profile", pod_id=6, argument=prof, reply=f"Opening Chrome profile {prof}.")
-    m_open = re.match(r"^(?:open|launch)\s+(.+)$", raw, re.I)
+    m_site_hi = re.match(r"^([a-z0-9.-]+)\s+(?:kholo|khol\s+do|open\s+karo)$", raw, re.I)
+    if m_site_hi:
+        target = m_site_hi.group(1).strip().lower()
+        if target in mac_actions.ALLOWED_WEBSITES or "." in target:
+            return ParsedCommand(intent="open_website", pod_id=15, argument=target, reply=f"Opening {target}.")
+    m_open = re.match(r"^(?:open|launch)\s+(?:the\s+)?(?:website\s+|site\s+)?(.+)$", raw, re.I)
     if m_open:
-        app_name = m_open.group(1).strip()[:60]
-        return ParsedCommand(intent="open_app", pod_id=6, argument=app_name, reply=f"Opening {app_name}.")
+        target = m_open.group(1).strip()[:120]
+        low_t = target.lower().removeprefix("https://").removeprefix("http://").removeprefix("www.").rstrip("/")
+        if low_t in mac_actions.ALLOWED_WEBSITES or (mac_actions._DOMAIN_RE.match(low_t) and " " not in low_t):
+            return ParsedCommand(intent="open_website", pod_id=15, argument=low_t, reply=f"Opening {low_t}.")
+        return ParsedCommand(intent="open_app", pod_id=6, argument=target, reply=f"Opening {target}.")
     m_scroll = re.match(r"^scroll\s+(up|down)$", low)
     if m_scroll:
         d = m_scroll.group(1)
@@ -277,6 +286,10 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
         executed = True
     elif intent == "open_app" and parsed.argument:
         res = mac_actions.open_app(parsed.argument)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "open_website" and parsed.argument:
+        res = mac_actions.open_website(parsed.argument)
         executed = bool(res.get("ok"))
         reply = res.get("reply") or res.get("error", reply)
     elif intent == "open_chrome_profile" and parsed.argument:

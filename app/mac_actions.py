@@ -71,6 +71,57 @@ def _run(cmd: list[str], *, run_fn=subprocess.run) -> None:
     run_fn(cmd, check=True, shell=False, timeout=10)
 
 
+ALLOWED_WEBSITES: dict[str, str] = {
+    "youtube": "https://www.youtube.com",
+    "yt": "https://www.youtube.com",
+    "github": "https://github.com",
+    "codeforces": "https://codeforces.com",
+    "cf": "https://codeforces.com",
+    "leetcode": "https://leetcode.com",
+    "gmail": "https://mail.google.com",
+    "mail": "https://mail.google.com",
+    "google": "https://www.google.com",
+    "chatgpt": "https://chatgpt.com",
+    "claude": "https://claude.ai",
+    "gemini": "https://gemini.google.com",
+    "linkedin": "https://www.linkedin.com",
+    "instagram": "https://www.instagram.com",
+    "twitter": "https://x.com",
+    "x": "https://x.com",
+    "reddit": "https://www.reddit.com",
+    "netflix": "https://www.netflix.com",
+    "spotify": "https://open.spotify.com",
+    "notion": "https://www.notion.so",
+    "vercel": "https://vercel.com",
+    "render": "https://dashboard.render.com",
+    "neon": "https://console.neon.tech",
+    "drive": "https://drive.google.com",
+    "google drive": "https://drive.google.com",
+    "docs": "https://docs.google.com",
+    "calendar": "https://calendar.google.com",
+    "stackoverflow": "https://stackoverflow.com",
+    "stack overflow": "https://stackoverflow.com",
+}
+
+_DOMAIN_RE = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[a-zA-Z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?$", re.I)
+
+
+def open_website(site: str, *, run_fn=subprocess.run) -> dict[str, Any]:
+    if not is_macos():
+        return {"ok": False, "error": "Opening websites is only available on your local Mac."}
+    raw = site.strip().lower().removeprefix("https://").removeprefix("http://").removeprefix("www.").rstrip("/")
+    if not raw:
+        return {"ok": False, "error": "Please tell me which website to open."}
+    if raw in ALLOWED_WEBSITES:
+        url = ALLOWED_WEBSITES[raw]
+    elif _DOMAIN_RE.match(raw) and "localhost" not in raw and not raw.startswith("127."):
+        url = f"https://{raw}"
+    else:
+        return {"ok": False, "error": f"'{site}' is not a valid website URL or known shortcut."}
+    _run(["open", url], run_fn=run_fn)
+    return {"ok": True, "url": url, "reply": f"Opening {raw}."}
+
+
 def open_app(name: str, *, run_fn=subprocess.run) -> dict[str, Any]:
     if not is_macos():
         return {"ok": False, "error": "macOS desktop actions are only available on your local Mac."}
