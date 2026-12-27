@@ -223,10 +223,15 @@ def scroll(direction: str, *, run_fn=subprocess.run) -> dict[str, Any]:
     if not is_macos():
         return {"ok": False, "error": "macOS desktop actions are only available on your local Mac."}
     d = direction.strip().lower()
-    if d not in ("up", "down"):
-        return {"ok": False, "error": "Direction must be 'up' or 'down'."}
-    key_code = 116 if d == "up" else 121  # Page Up / Page Down
-    script = f'tell application "System Events" to key code {key_code}'
+    scripts = {
+        "up": 'tell application "System Events" to key code 116',
+        "down": 'tell application "System Events" to key code 121',
+        "top": 'tell application "System Events" to key code 126 using {command down}',
+        "bottom": 'tell application "System Events" to key code 125 using {command down}',
+    }
+    script = scripts.get(d)
+    if not script:
+        return {"ok": False, "error": "Direction must be 'up', 'down', 'top', or 'bottom'."}
     _run(["osascript", "-e", script], run_fn=run_fn)
     return {"ok": True, "direction": d, "reply": f"Scrolled {d}."}
 
@@ -444,3 +449,160 @@ def open_folder_in_vscode(
         return {"ok": False, "error": f"Could not find folder '{folder}' inside your home directory."}
     _run(["open", "-a", "Visual Studio Code", str(resolved)], run_fn=run_fn)
     return {"ok": True, "folder": str(resolved), "reply": f"Opened {resolved.name} in VS Code."}
+
+
+def window_action(action: str, *, run_fn=subprocess.run) -> dict[str, Any]:
+    """Perform safe hands-free window & browser tab actions on the active macOS app."""
+    if not is_macos():
+        return {"ok": False, "error": "Window actions are only available on your local Mac."}
+    act = action.strip().lower()
+    if act in ("snap_left", "snap_right", "center_window", "maximize"):
+        bounds_expr = {
+            "snap_left": "{x0, y0}",
+            "snap_right": "{midX, y0}",
+            "center_window": "{x0 + round((winW - round(winW * 0.72)) / 2), y0 + round((winH - round(winH * 0.78)) / 2)}",
+            "maximize": "{x0, y0}",
+        }[act]
+        size_expr = {
+            "snap_left": "{halfW, winH}",
+            "snap_right": "{x1 - midX, winH}",
+            "center_window": "{round(winW * 0.72), round(winH * 0.78)}",
+            "maximize": "{winW, winH}",
+        }[act]
+        script = (
+            'tell application "Finder" to set b to bounds of window of desktop\n'
+            "set x0 to item 1 of b\n"
+            "set y0 to (item 2 of b) + 25\n"
+            "set x1 to item 3 of b\n"
+            "set y1 to item 4 of b\n"
+            "set winW to x1 - x0\n"
+            "set winH to y1 - y0\n"
+            "set midX to round ((x0 + x1) / 2)\n"
+            "set halfW to midX - x0\n"
+            'tell application "System Events"\n'
+            "  set frontProc to first application process whose frontmost is true\n"
+            "  tell frontProc\n"
+            "    if (count of windows) > 0 then\n"
+            f"      set position of window 1 to {bounds_expr}\n"
+            f"      set size of window 1 to {size_expr}\n"
+            "    end if\n"
+            "  end tell\n"
+            "end tell"
+        )
+    else:
+        scripts = {
+            "fullscreen": 'tell application "System Events" to keystroke "f" using {command down, control down}',
+            "minimize": 'tell application "System Events" to keystroke "m" using {command down}',
+            "close_window": 'tell application "System Events" to keystroke "w" using {command down}',
+            "switch_app": 'tell application "System Events" to key code 48 using {command down}',
+            "show_desktop": 'tell application "System Events" to key code 103',
+            "new_tab": 'tell application "System Events" to keystroke "t" using {command down}',
+            "close_tab": 'tell application "System Events" to keystroke "w" using {command down}',
+            "next_tab": 'tell application "System Events" to key code 48 using {control down}',
+            "prev_tab": 'tell application "System Events" to key code 48 using {control down, shift down}',
+            "go_back": 'tell application "System Events" to keystroke "[" using {command down}',
+            "go_forward": 'tell application "System Events" to keystroke "]" using {command down}',
+            "refresh_page": 'tell application "System Events" to keystroke "r" using {command down}',
+        }
+        script = scripts.get(act)
+        if not script:
+            return {"ok": False, "error": f"Unknown window action '{action}'."}
+    try:
+        _run(["osascript", "-e", script], run_fn=run_fn)
+    except subprocess.CalledProcessError:
+        return {
+            "ok": False,
+            "error": "This action needs Accessibility permission (System Settings → Privacy & Security → Accessibility).",
+        }
+    return {"ok": True, "action": act, "reply": f"Done: {act.replace('_', ' ')}."}
+
+
+def accessibility_action(action: str, *, run_fn=subprocess.run) -> dict[str, Any]:
+    """Perform safe macOS accessibility controls (zoom, dark mode, VoiceOver, settings, lock)."""
+    if not is_macos():
+        return {"ok": False, "error": "Accessibility controls are only available on your local Mac."}
+    act = action.strip().lower()
+    if act == "open_accessibility_settings":
+        _run(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"], run_fn=run_fn)
+        return {"ok": True, "action": act, "reply": "Opened Accessibility permission settings."}
+    if act == "open_zoom_settings":
+        _run(["open", "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?Zoom"], run_fn=run_fn)
+        return {"ok": True, "action": act, "reply": "Opened Accessibility Zoom settings."}
+    scripts = {
+        "zoom_in": 'tell application "System Events" to keystroke "=" using {command down}',
+        "zoom_out": 'tell application "System Events" to keystroke "-" using {command down}',
+        "zoom_reset": 'tell application "System Events" to keystroke "0" using {command down}',
+        "toggle_voiceover": 'tell application "System Events" to key code 96 using {command down}',
+        "toggle_dark_mode": (
+            'tell application "System Events" to tell appearance preferences '
+            "to set dark mode to not dark mode"
+        ),
+        "brightness_up": 'tell application "System Events" to key code 144',
+        "brightness_down": 'tell application "System Events" to key code 145',
+        "lock_screen": 'tell application "System Events" to keystroke "q" using {command down, control down}',
+    }
+    script = scripts.get(act)
+    if not script:
+        return {"ok": False, "error": f"Unknown accessibility action '{action}'."}
+    try:
+        _run(["osascript", "-e", script], run_fn=run_fn)
+    except subprocess.CalledProcessError:
+        return {
+            "ok": False,
+            "error": "This accessibility action needs permission (System Settings → Privacy & Security → Accessibility).",
+        }
+    return {"ok": True, "action": act, "reply": f"Accessibility action done: {act.replace('_', ' ')}."}
+
+
+def editing_action(action: str, *, run_fn=subprocess.run) -> dict[str, Any]:
+    """Perform safe hands-free editing & keyboard shortcuts (copy, paste, undo, save, enter, escape)."""
+    if not is_macos():
+        return {"ok": False, "error": "Editing shortcuts are only available on your local Mac."}
+    act = action.strip().lower()
+    scripts = {
+        "copy": 'tell application "System Events" to keystroke "c" using {command down}',
+        "paste": 'tell application "System Events" to keystroke "v" using {command down}',
+        "cut": 'tell application "System Events" to keystroke "x" using {command down}',
+        "select_all": 'tell application "System Events" to keystroke "a" using {command down}',
+        "undo": 'tell application "System Events" to keystroke "z" using {command down}',
+        "redo": 'tell application "System Events" to keystroke "z" using {command down, shift down}',
+        "save": 'tell application "System Events" to keystroke "s" using {command down}',
+        "find": 'tell application "System Events" to keystroke "f" using {command down}',
+        "press_enter": 'tell application "System Events" to key code 36',
+        "escape": 'tell application "System Events" to key code 53',
+    }
+    script = scripts.get(act)
+    if not script:
+        return {"ok": False, "error": f"Unknown editing action '{action}'."}
+    try:
+        _run(["osascript", "-e", script], run_fn=run_fn)
+    except subprocess.CalledProcessError:
+        return {
+            "ok": False,
+            "error": "Keyboard shortcuts need Accessibility permission (System Settings → Privacy & Security → Accessibility).",
+        }
+    return {"ok": True, "action": act, "reply": f"Done: {act.replace('_', ' ')}."}
+
+
+def read_clipboard(*, run_fn=subprocess.run) -> dict[str, Any]:
+    """Read macOS clipboard text for spoken accessibility playback (treated strictly as untrusted data)."""
+    if not is_macos():
+        return {"ok": False, "error": "Clipboard reading is only available on your local Mac."}
+    proc = run_fn(["pbpaste"], check=True, shell=False, capture_output=True, text=True, timeout=5)
+    text = (getattr(proc, "stdout", "") or "").strip()
+    if not text:
+        return {"ok": True, "text": "", "reply": "Clipboard abhi khali hai."}
+    snippet = text[:500]
+    return {"ok": True, "text": snippet, "reply": f"Clipboard me yeh likha hai: {snippet}"}
+
+
+def take_screenshot(*, run_fn=subprocess.run) -> dict[str, Any]:
+    """Save a screenshot to ~/Desktop without playing sound."""
+    if not is_macos():
+        return {"ok": False, "error": "Screenshots are only available on your local Mac."}
+    from datetime import datetime
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    out = Path.home() / "Desktop" / f"HUD_Screenshot_{stamp}.png"
+    _run(["screencapture", "-x", str(out)], run_fn=run_fn)
+    return {"ok": True, "path": str(out), "reply": f"Screenshot saved to Desktop as {out.name}."}

@@ -45,6 +45,11 @@ IntentName = Literal[
     "add_daily_target",
     "scroll",
     "media_control",
+    "window_action",
+    "accessibility_action",
+    "editing_action",
+    "read_clipboard",
+    "take_screenshot",
     "unknown",
 ]
 
@@ -203,6 +208,10 @@ def _rules_parse(text: str) -> ParsedCommand | None:
         target = m_site_hi.group(1).strip().lower()
         if target in mac_actions.ALLOWED_WEBSITES or "." in target:
             return ParsedCommand(intent="open_website", pod_id=15, argument=target, reply=f"Opening {target}.")
+    if re.search(r"\b(?:open\s+)?accessibility\s+(?:settings|permission|permissions)\b", low):
+        return ParsedCommand(intent="accessibility_action", pod_id=6, argument="open_accessibility_settings", reply="Opening Accessibility settings.")
+    if re.search(r"\b(?:open\s+)?zoom\s+settings\b", low):
+        return ParsedCommand(intent="accessibility_action", pod_id=6, argument="open_zoom_settings", reply="Opening Zoom settings.")
     m_open = re.match(r"^(?:open|launch)\s+(?:the\s+)?(?:website\s+|site\s+)?(.+)$", raw, re.I)
     if m_open:
         target = m_open.group(1).strip()[:120]
@@ -210,10 +219,90 @@ def _rules_parse(text: str) -> ParsedCommand | None:
         if low_t in mac_actions.ALLOWED_WEBSITES or (mac_actions._DOMAIN_RE.match(low_t) and " " not in low_t):
             return ParsedCommand(intent="open_website", pod_id=15, argument=low_t, reply=f"Opening {low_t}.")
         return ParsedCommand(intent="open_app", pod_id=6, argument=target, reply=f"Opening {target}.")
-    m_scroll = re.match(r"^scroll\s+(up|down)$", low)
+    m_scroll = re.match(r"^scroll\s+(?:to\s+(?:the\s+)?)?(up|down|top|bottom)$", low)
     if m_scroll:
         d = m_scroll.group(1)
         return ParsedCommand(intent="scroll", pod_id=6, argument=d, reply=f"Scrolling {d}.")
+    if re.search(r"\b(?:go\s+to|scroll\s+to|upar)\s*(?:the\s+)?top\b|\bupar\s+jao\b", low):
+        return ParsedCommand(intent="scroll", pod_id=6, argument="top", reply="Scrolling to top.")
+    if re.search(r"\b(?:go\s+to|scroll\s+to|neeche|niche)\s*(?:the\s+)?bottom\b|\bneeche\s+jao\b", low):
+        return ParsedCommand(intent="scroll", pod_id=6, argument="bottom", reply="Scrolling to bottom.")
+    # Accessibility & settings
+    if re.search(r"\b(?:zoom\s+in|bada\s+karo|text\s+bada)\b", low):
+        return ParsedCommand(intent="accessibility_action", pod_id=6, argument="zoom_in", reply="Zooming in.")
+    if re.search(r"\b(?:zoom\s+out|chhota\s+karo|text\s+chhota)\b", low):
+        return ParsedCommand(intent="accessibility_action", pod_id=6, argument="zoom_out", reply="Zooming out.")
+    if re.search(r"\b(?:reset\s+zoom|zoom\s+reset|normal\s+zoom)\b", low):
+        return ParsedCommand(intent="accessibility_action", pod_id=6, argument="zoom_reset", reply="Resetting zoom.")
+    if re.search(r"\b(?:toggle\s+voice\s*over|voice\s*over\s+on|voice\s*over\s+off)\b", low):
+        return ParsedCommand(intent="accessibility_action", pod_id=6, argument="toggle_voiceover", reply="Toggling VoiceOver.")
+    if re.search(r"\b(?:toggle\s+dark\s+mode|dark\s+mode|light\s+mode)\b", low):
+        return ParsedCommand(intent="accessibility_action", pod_id=6, argument="toggle_dark_mode", reply="Toggling dark mode.")
+    if re.search(r"\b(?:brightness\s+up|increase\s+brightness|roshni\s+badhao)\b", low):
+        return ParsedCommand(intent="accessibility_action", pod_id=6, argument="brightness_up", reply="Increasing brightness.")
+    if re.search(r"\b(?:brightness\s+down|decrease\s+brightness|roshni\s+kam)\b", low):
+        return ParsedCommand(intent="accessibility_action", pod_id=6, argument="brightness_down", reply="Decreasing brightness.")
+    if re.search(r"\b(?:lock\s+(?:the\s+)?screen|lock\s+mac|screen\s+lock)\b", low):
+        return ParsedCommand(intent="accessibility_action", pod_id=17, argument="lock_screen", reply="Locking your screen.")
+    # Window & tab control
+    if re.search(r"\b(?:snap|move)\s+(?:window\s+)?left\b|\bleft\s+half\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="snap_left", reply="Snapping window left.")
+    if re.search(r"\b(?:snap|move)\s+(?:window\s+)?right\b|\bright\s+half\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="snap_right", reply="Snapping window right.")
+    if re.search(r"\bcenter\s+(?:the\s+)?window\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="center_window", reply="Centering window.")
+    if re.search(r"\b(?:maximize|maximise)(?:\s+window)?\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="maximize", reply="Maximizing window.")
+    if re.search(r"\b(?:full\s*screen|toggle\s+full\s*screen)\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="fullscreen", reply="Toggling full screen.")
+    if re.search(r"\b(?:minimize|minimise)(?:\s+window)?\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="minimize", reply="Minimizing window.")
+    if re.search(r"\bclose\s+(?:this\s+)?window\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="close_window", reply="Closing window.")
+    if re.search(r"\b(?:switch\s+app|next\s+app|app\s+badlo)\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="switch_app", reply="Switching app.")
+    if re.search(r"\bshow\s+desktop\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="show_desktop", reply="Showing desktop.")
+    if re.search(r"\bnew\s+tab\b|\bnaya\s+tab\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="new_tab", reply="Opening a new tab.")
+    if re.search(r"\bclose\s+(?:this\s+)?tab\b|\btab\s+band\s+karo\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="close_tab", reply="Closing tab.")
+    if re.search(r"\bnext\s+tab\b|\bagla\s+tab\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="next_tab", reply="Switching to next tab.")
+    if re.search(r"\b(?:previous|prev)\s+tab\b|\bpichla\s+tab\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="prev_tab", reply="Switching to previous tab.")
+    if re.search(r"\b(?:go\s+back|piche\s+jao)\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="go_back", reply="Going back.")
+    if re.search(r"\b(?:go\s+forward|aage\s+jao)\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="go_forward", reply="Going forward.")
+    if re.search(r"\b(?:refresh|reload)(?:\s+page)?\b", low):
+        return ParsedCommand(intent="window_action", pod_id=6, argument="refresh_page", reply="Refreshing page.")
+    # Hands-free editing shortcuts
+    if re.search(r"\b(?:select\s+all|sab\s+select)\b", low):
+        return ParsedCommand(intent="editing_action", pod_id=6, argument="select_all", reply="Selected all.")
+    if re.match(r"^(?:copy|copy\s+that|copy\s+this)$", low):
+        return ParsedCommand(intent="editing_action", pod_id=6, argument="copy", reply="Copied.")
+    if re.match(r"^(?:paste|paste\s+it|paste\s+here)$", low):
+        return ParsedCommand(intent="editing_action", pod_id=6, argument="paste", reply="Pasted.")
+    if re.match(r"^(?:cut|cut\s+that|cut\s+this)$", low):
+        return ParsedCommand(intent="editing_action", pod_id=6, argument="cut", reply="Cut.")
+    if re.match(r"^(?:undo|undo\s+that|wapas\s+karo)$", low):
+        return ParsedCommand(intent="editing_action", pod_id=6, argument="undo", reply="Undone.")
+    if re.match(r"^(?:redo|redo\s+that)$", low):
+        return ParsedCommand(intent="editing_action", pod_id=6, argument="redo", reply="Redone.")
+    if re.match(r"^(?:save|save\s+file|save\s+this)$", low):
+        return ParsedCommand(intent="editing_action", pod_id=6, argument="save", reply="Saved.")
+    if re.match(r"^(?:find|find\s+on\s+page)$", low):
+        return ParsedCommand(intent="editing_action", pod_id=6, argument="find", reply="Opened find.")
+    if re.match(r"^(?:press\s+enter|hit\s+enter|enter)$", low):
+        return ParsedCommand(intent="editing_action", pod_id=6, argument="press_enter", reply="Pressed Enter.")
+    if re.match(r"^(?:press\s+escape|escape|cancel\s+popup)$", low):
+        return ParsedCommand(intent="editing_action", pod_id=6, argument="escape", reply="Pressed Escape.")
+    # Spoken clipboard & screenshot
+    if re.search(r"\bread\s+(?:my\s+)?clipboard\b|\bclipboard\s+(?:padh|padho|batao)\b", low):
+        return ParsedCommand(intent="read_clipboard", pod_id=7, reply="Reading your clipboard.")
+    if re.search(r"\b(?:take\s+(?:a\s+)?screenshot|screenshot\s+(?:lo|le\s+lo|karo))\b", low):
+        return ParsedCommand(intent="take_screenshot", pod_id=6, reply="Taking a screenshot.")
     if re.search(r"\b(mute\s+volume|mute)\b", low):
         return ParsedCommand(intent="media_control", pod_id=7, argument="mute", reply="Muting volume.")
     if re.search(r"\bunmute\b", low):
@@ -251,7 +340,8 @@ def parse_command(s: Session, cfg: Settings, text: str) -> ParsedCommand:
                 "add_task, request_delete_task, pause, resume, sync_github, sync_codeforces, "
                 "sync_gmail, select_pod, brief, status, open_app, open_website, split_view, open_folder_vscode, "
                 "open_chrome_profile, play_song, web_search, ask_ai, remember_fact, recall_fact, add_daily_target, "
-                "scroll, media_control, or unknown. "
+                "scroll, media_control, window_action, accessibility_action, editing_action, "
+                "read_clipboard, take_screenshot, or unknown. "
                 "For split_view, format argument strictly as `left_app|||right_app`. "
                 "For remember_fact, format argument strictly as `key|||value`. "
                 "For play_song, use `youtube:<song name>` (or `youtube:__FAVOURITE__` for the saved favourite song). "
@@ -465,6 +555,26 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
         reply = res.get("reply") or res.get("error", reply)
     elif intent == "media_control" and parsed.argument:
         res = mac_actions.media_control(parsed.argument)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "window_action" and parsed.argument:
+        res = mac_actions.window_action(parsed.argument)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "accessibility_action" and parsed.argument:
+        res = mac_actions.accessibility_action(parsed.argument)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "editing_action" and parsed.argument:
+        res = mac_actions.editing_action(parsed.argument)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "read_clipboard":
+        res = mac_actions.read_clipboard()
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "take_screenshot":
+        res = mac_actions.take_screenshot()
         executed = bool(res.get("ok"))
         reply = res.get("reply") or res.get("error", reply)
 

@@ -118,3 +118,54 @@ def test_commands_parse_split_view_and_vscode_folder():
     p4 = _rules_parse("vscode me productivity-os folder kholo")
     assert p4 is not None and p4.intent == "open_folder_vscode"
     assert p4.argument == "productivity-os"
+
+
+def test_accessibility_window_editing_and_clipboard():
+    from types import SimpleNamespace
+    from app.commands import _rules_parse
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return SimpleNamespace(stdout="hello accessibility world")
+
+    if not mac_actions.is_macos():
+        return
+
+    assert mac_actions.scroll("top", run_fn=fake_run)["ok"] is True
+    assert mac_actions.scroll("bottom", run_fn=fake_run)["ok"] is True
+    assert mac_actions.window_action("snap_left", run_fn=fake_run)["ok"] is True
+    assert mac_actions.window_action("new_tab", run_fn=fake_run)["ok"] is True
+    assert mac_actions.window_action("bad_action", run_fn=fake_run)["ok"] is False
+
+    assert mac_actions.accessibility_action("zoom_in", run_fn=fake_run)["ok"] is True
+    assert mac_actions.accessibility_action("toggle_dark_mode", run_fn=fake_run)["ok"] is True
+    assert mac_actions.accessibility_action("open_accessibility_settings", run_fn=fake_run)["ok"] is True
+    assert "Privacy_Accessibility" in calls[-1][0][1]
+    assert mac_actions.accessibility_action("nope", run_fn=fake_run)["ok"] is False
+
+    assert mac_actions.editing_action("copy", run_fn=fake_run)["ok"] is True
+    assert mac_actions.editing_action("press_enter", run_fn=fake_run)["ok"] is True
+    assert mac_actions.editing_action("nope", run_fn=fake_run)["ok"] is False
+
+    clip = mac_actions.read_clipboard(run_fn=fake_run)
+    assert clip["ok"] is True and clip["text"] == "hello accessibility world"
+    assert calls[-1][0] == ["pbpaste"]
+    assert calls[-1][1]["shell"] is False
+
+    shot = mac_actions.take_screenshot(run_fn=fake_run)
+    assert shot["ok"] is True
+    assert calls[-1][0][:2] == ["screencapture", "-x"]
+    assert calls[-1][1]["shell"] is False
+
+    # Parser checks (English + Hinglish)
+    assert _rules_parse("zoom in").intent == "accessibility_action"
+    assert _rules_parse("toggle dark mode").argument == "toggle_dark_mode"
+    assert _rules_parse("open accessibility settings").argument == "open_accessibility_settings"
+    assert _rules_parse("snap left").argument == "snap_left"
+    assert _rules_parse("naya tab").argument == "new_tab"
+    assert _rules_parse("clipboard padho").intent == "read_clipboard"
+    assert _rules_parse("take screenshot").intent == "take_screenshot"
+    assert _rules_parse("copy").argument == "copy"
+    assert _rules_parse("scroll to bottom").argument == "bottom"
