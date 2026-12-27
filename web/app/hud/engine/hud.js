@@ -74,7 +74,13 @@ export function mount(root, adapter) {
   const reply = el("div", { class: "dim", role: "status", "aria-live": "polite", text: "Press / for command · [ / ] to step pods · Esc to stop voice." });
   const form = el("form", {}, input, el("button", { type: "submit", text: "Run" }));
   const rain = el("canvas", { class: "rain", "aria-hidden": "true" });
+  const micBtn = el("button", { type: "button", text: "Mic", title: "Speak a voice command" });
+  const enrollBtn = el("button", { type: "button", text: "Enroll", title: "Save local pitch check (not biometric security)" });
+  const logBtn = el("button", { type: "button", text: "History", title: "Show saved voice/command conversation log" });
   const syncBtns = el("div", { class: "btns" },
+    micBtn,
+    enrollBtn,
+    logBtn,
     adapter.syncGithub ? el("button", { text: "Sync GH", onclick: async (ev) => {
       ev.target.disabled = true;
       try {
@@ -115,8 +121,6 @@ export function mount(root, adapter) {
     el("button", { text: "Stop voice", onclick: hush }),
     el("button", { text: "Theme", onclick: theme }),
     pauseBtn);
-  const micBtn = el("button", { type: "button", text: "Mic", title: "Speak a voice command" });
-  const enrollBtn = el("button", { type: "button", text: "Enroll", title: "Save local wake-phrase & pitch check (not biometric security)" });
   const frame = el("div", { class: "frame" },
     el("header", { class: "top panel" }, el("h1", { text: "PRODUCTIVITY//OS" }),
       adapter.demo ? el("span", { class: "tag warn", text: "DEMO DATA" }) : null, status, syncBtns),
@@ -124,7 +128,6 @@ export function mount(root, adapter) {
     el("div", { class: "mid col" }, orbit, detail.box, briefingsPanel.box),
     el("div", { class: "right col" }, schedule.box, tasks.box, events.box),
     el("div", { class: "cmd panel" }, form, reply));
-  form.append(micBtn, enrollBtn);
   root.replaceChildren(rain, frame);
 
   // ---- actions
@@ -155,8 +158,27 @@ export function mount(root, adapter) {
   }
 
   // ---- voice: 20 distinct agent voice profiles (single active speaker)
-  function speakAs(podId, text) {
-    if (!("speechSynthesis" in window) || !text) return;
+  const LOG_KEY = "hud-conversation-log-v1";
+  const MAX_LOG_ENTRIES = 200;
+  function loadLog() {
+    try { return JSON.parse(localStorage.getItem(LOG_KEY) || "[]"); } catch { return []; }
+  }
+  function saveLogTurn(role, podId, text) {
+    try {
+      const items = loadLog();
+      items.push({ t: new Date().toISOString(), role, pod_id: podId, text: String(text).slice(0, 500) });
+      while (items.length > MAX_LOG_ENTRIES) items.shift();
+      localStorage.setItem(LOG_KEY, JSON.stringify(items));
+    } catch { /* storage full or blocked */ }
+  }
+  logBtn.addEventListener("click", () => {
+    const items = loadLog().slice(-8);
+    if (!items.length) { reply.textContent = "No saved conversation yet."; return; }
+    reply.textContent = items.map((i) => `${i.role === "user" ? "You" : `Pod ${i.pod_id}`}: ${i.text}`).join(" | ");
+  });
+
+  function speakAs(podId, text, onDone) {
+    if (!("speechSynthesis" in window) || !text) { if (onDone) onDone(); return; }
     hush();
     const utt = new SpeechSynthesisUtterance(text);
     const id = Math.max(1, Math.min(20, Number(podId) || 6));
@@ -165,6 +187,7 @@ export function mount(root, adapter) {
     // Distinct pitch & rate per pod (bounded to natural speech ranges)
     utt.pitch = Number((0.78 + ((id * 7) % 10) * 0.055).toFixed(2));
     utt.rate = Number((0.90 + ((id * 3) % 7) * 0.045).toFixed(2));
+    if (onDone) utt.onend = onDone;
     speechSynthesis.speak(utt);
   }
   function briefingText() {
@@ -247,11 +270,13 @@ export function mount(root, adapter) {
   async function submitNaturalCommand(rawText) {
     const trimmed = rawText.trim();
     if (!trimmed) return;
+    saveLogTurn("user", selected || 6, trimmed);
     if (adapter.runCommand) {
       try {
         const res = await adapter.runCommand(trimmed);
         if (res.pod_id && PODS.some((p) => p.id === res.pod_id)) select(res.pod_id);
         reply.textContent = `[Pod ${res.pod_id}] ${res.reply}`;
+        saveLogTurn("agent", res.pod_id, res.reply);
         speakAs(res.pod_id, res.reply);
         if (res.intent === "brief") brief();
         await refresh();
@@ -263,9 +288,10 @@ export function mount(root, adapter) {
     reply.textContent = "Commands: brief, add <task>, course <code> <name>, sync gh, sync cf, pause, resume, pod <1-20>, theme.";
   }
 
-  micBtn.addEventListener("click", async () => {
+  function startListening() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { reply.textContent = "Speech recognition is unavailable in this browser. Use Safari or Chrome."; return; }
+    if (micBtn.disabled) return;
     const profile = getVoiceProfile();
     micBtn.disabled = true;
     micBtn.textContent = "Listening…";
@@ -298,7 +324,21 @@ export function mount(root, adapter) {
       micBtn.disabled = false;
       micBtn.textContent = "Mic";
     }
-  });
+  }
+  micBtn.addEventListener("click", startListening);
+
+  // Auto-greet once on open in interactive mode (not passive wallpaper) and start listening
+  let greeted = false;
+  function maybeAutoGreet() {
+    if (greeted || wallpaper || adapter.demo) return;
+    greeted = true;
+    const msg = `Welcome back. ${data.agents.total} agents online. How can I help you?`;
+    reply.textContent = msg;
+    saveLogTurn("agent", 6, msg);
+    speakAs(6, msg, () => {
+      if (alive) startListening();
+    });
+  }
 
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -403,6 +443,7 @@ export function mount(root, adapter) {
       const next = await adapter.overview();
       if (!alive) return;
       data = next; render();
+      maybeAutoGreet();
       if (adapter.getBriefings) {
         const list = await adapter.getBriefings();
         if (alive) {
