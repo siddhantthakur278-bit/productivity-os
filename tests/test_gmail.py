@@ -120,6 +120,7 @@ def test_gmail_oauth_api_endpoints(tmp_path):
         api_token="t" * 32,
         google_client_id="cid",
         google_client_secret="csec",
+        google_refresh_token="",
     )
     db = Database(cfg.database_url)
     Base.metadata.create_all(db.engine)

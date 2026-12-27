@@ -23,7 +23,7 @@ class GeminiProvider:
         self,
         api_key: str,
         *,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-3.5-flash-lite",
         input_cost_per_mtok: float = 0.30,
         output_cost_per_mtok: float = 2.50,
         timeout_seconds: float = 30.0,
