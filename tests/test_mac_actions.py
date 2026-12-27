@@ -169,3 +169,33 @@ def test_accessibility_window_editing_and_clipboard():
     assert _rules_parse("take screenshot").intent == "take_screenshot"
     assert _rules_parse("copy").argument == "copy"
     assert _rules_parse("scroll to bottom").argument == "bottom"
+
+
+def test_close_other_tabs():
+    from app.commands import _rules_parse
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+
+    if not mac_actions.is_macos():
+        return
+
+    res = mac_actions.close_other_tabs("chrome", run_fn=fake_run)
+    assert res["ok"] is True
+    assert res["browser"] == "Google Chrome"
+    assert calls[-1][0][0] == "osascript"
+    assert 'tell application "Google Chrome"' in calls[-1][0][2]
+    assert calls[-1][1]["shell"] is False
+
+    res_brave = mac_actions.close_other_tabs("brave", run_fn=fake_run)
+    assert res_brave["ok"] is True and res_brave["browser"] == "Brave Browser"
+
+    res_safari = mac_actions.close_other_tabs("safari", run_fn=fake_run)
+    assert res_safari["ok"] is True and res_safari["browser"] == "Safari"
+
+    assert _rules_parse("close other tabs in chrome").intent == "close_other_tabs"
+    assert _rules_parse("close other tabs in chrome").argument == "chrome"
+    assert _rules_parse("close all other tabs in brave").argument == "brave"
+    assert _rules_parse("chrome me baaki tabs band karo").argument == "chrome"

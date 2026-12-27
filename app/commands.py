@@ -50,6 +50,7 @@ IntentName = Literal[
     "editing_action",
     "read_clipboard",
     "take_screenshot",
+    "close_other_tabs",
     "unknown",
 ]
 
@@ -265,6 +266,14 @@ def _rules_parse(text: str) -> ParsedCommand | None:
         return ParsedCommand(intent="window_action", pod_id=6, argument="show_desktop", reply="Showing desktop.")
     if re.search(r"\bnew\s+tab\b|\bnaya\s+tab\b", low):
         return ParsedCommand(intent="window_action", pod_id=6, argument="new_tab", reply="Opening a new tab.")
+    m_other_tabs = re.search(
+        r"\b(?:close|band)\s+(?:all\s+)?(?:the\s+)?other\s+tabs?(?:\s+in\s+(chrome|google\s+chrome|brave|brave\s+browser|bravr|safari))?\b"
+        r"|\b(?:(chrome|brave|safari)\s+(?:me|mein|m)\s+)?(?:baaki|baki|dusre)\s+(?:sab\s+|saare\s+)?tabs?\s+band\s+karo\b",
+        low,
+    )
+    if m_other_tabs:
+        br = (m_other_tabs.group(1) or m_other_tabs.group(2) or "chrome").strip()
+        return ParsedCommand(intent="close_other_tabs", pod_id=6, argument=br, reply=f"Closing other tabs in {br}.")
     if re.search(r"\bclose\s+(?:this\s+)?tab\b|\btab\s+band\s+karo\b", low):
         return ParsedCommand(intent="window_action", pod_id=6, argument="close_tab", reply="Closing tab.")
     if re.search(r"\bnext\s+tab\b|\bagla\s+tab\b", low):
@@ -341,7 +350,7 @@ def parse_command(s: Session, cfg: Settings, text: str) -> ParsedCommand:
                 "sync_gmail, select_pod, brief, status, open_app, open_website, split_view, open_folder_vscode, "
                 "open_chrome_profile, play_song, web_search, ask_ai, remember_fact, recall_fact, add_daily_target, "
                 "scroll, media_control, window_action, accessibility_action, editing_action, "
-                "read_clipboard, take_screenshot, or unknown. "
+                "read_clipboard, take_screenshot, close_other_tabs, or unknown. "
                 "For split_view, format argument strictly as `left_app|||right_app`. "
                 "For remember_fact, format argument strictly as `key|||value`. "
                 "For play_song, use `youtube:<song name>` (or `youtube:__FAVOURITE__` for the saved favourite song). "
@@ -575,6 +584,10 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
         reply = res.get("reply") or res.get("error", reply)
     elif intent == "take_screenshot":
         res = mac_actions.take_screenshot()
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+    elif intent == "close_other_tabs":
+        res = mac_actions.close_other_tabs(parsed.argument or "chrome")
         executed = bool(res.get("ok"))
         reply = res.get("reply") or res.get("error", reply)
 

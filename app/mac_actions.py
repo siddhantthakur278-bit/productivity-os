@@ -606,3 +606,43 @@ def take_screenshot(*, run_fn=subprocess.run) -> dict[str, Any]:
     out = Path.home() / "Desktop" / f"HUD_Screenshot_{stamp}.png"
     _run(["screencapture", "-x", str(out)], run_fn=run_fn)
     return {"ok": True, "path": str(out), "reply": f"Screenshot saved to Desktop as {out.name}."}
+
+
+def close_other_tabs(browser: str = "chrome", *, run_fn=subprocess.run) -> dict[str, Any]:
+    """Close all tabs except the active tab in the front window of Chrome, Brave, or Safari."""
+    if not is_macos():
+        return {"ok": False, "error": "Closing browser tabs is only available on your local Mac."}
+    resolved = _find_installed_app(browser) or "Google Chrome"
+    if resolved in ("Google Chrome", "Brave Browser"):
+        script = (
+            f'tell application "{_as_escape(resolved)}"\n'
+            "  if (count of windows) > 0 then\n"
+            "    set curTabId to id of active tab of front window\n"
+            "    close (every tab of front window whose id is not curTabId)\n"
+            "  end if\n"
+            "end tell"
+        )
+    elif resolved == "Safari":
+        script = (
+            'tell application "Safari"\n'
+            "  if (count of windows) > 0 then\n"
+            "    set curIdx to index of current tab of front window\n"
+            "    repeat with i from (count of tabs of front window) to 1 by -1\n"
+            "      if i is not curIdx then close tab i of front window\n"
+            "    end repeat\n"
+            "  end if\n"
+            "end tell"
+        )
+    else:
+        return {"ok": False, "error": f"Closing other tabs is supported for Chrome, Brave, and Safari (not '{browser}')."}
+    try:
+        _run(["osascript", "-e", script], run_fn=run_fn)
+    except subprocess.CalledProcessError:
+        return {
+            "ok": False,
+            "error": (
+                f"Could not close other tabs in {resolved}. Make sure {resolved} is open and Automation permission "
+                "is granted (System Settings → Privacy & Security → Automation)."
+            ),
+        }
+    return {"ok": True, "browser": resolved, "reply": f"Closed all other tabs in {resolved}."}
