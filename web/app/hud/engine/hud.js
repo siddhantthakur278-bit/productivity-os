@@ -3,6 +3,8 @@ import { PODS } from "./pods.js";
 // Framework-free HUD. `adapter` supplies data and actions; all data is written with textContent.
 export function mount(root, adapter) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const wallpaper = new URLSearchParams(location.search).get("mode") === "wallpaper";
+  const lite = reduced || wallpaper;
   const timers = [], cleanups = [], signatures = {}, seen = new Set();
   let data = null, selected = 6, alive = true, raf = 0;
 
@@ -20,6 +22,7 @@ export function mount(root, adapter) {
     day: "numeric", hour: "2-digit", minute: "2-digit" }) : "no deadline";
 
   root.classList.add("hud");
+  if (wallpaper) root.dataset.mode = "wallpaper";
   try { root.dataset.theme = localStorage.getItem("hud-theme") || "phosphor"; } catch { root.dataset.theme = "phosphor"; }
 
   // ---- static skeleton
@@ -424,8 +427,8 @@ export function mount(root, adapter) {
     }
   }
 
-  // ---- data rain: capped at 20 fps, stopped when hidden or when reduced motion is requested
-  if (!reduced) {
+  // ---- data rain: capped at 20 fps, stopped when hidden, wallpaper mode, or reduced motion
+  if (!lite) {
     const ctx = rain.getContext("2d"), glyphs = "0123456789ABCDEF<>[]{}/\\|=+-*", size = 16;
     let drops = [], last = 0;
     const resize = () => {
@@ -462,7 +465,7 @@ export function mount(root, adapter) {
 
   select(selected);
   refresh();
-  timers.push(setInterval(() => { if (!document.hidden) refresh(); }, 5000));
+  timers.push(setInterval(() => { if (!document.hidden) refresh(); }, wallpaper ? 15000 : 5000));
 
   return () => {
     alive = false; hush(); cancelAnimationFrame(raf);

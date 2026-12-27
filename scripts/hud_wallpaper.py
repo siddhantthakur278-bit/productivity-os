@@ -28,7 +28,7 @@ from WebKit import WKWebView, WKWebViewConfiguration
 
 class WallpaperApp(NSObject):
     def applicationDidFinishLaunching_(self, _notification):
-        url_str = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("HUD_URL", "http://127.0.0.1:3000/hud")
+        url_str = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("HUD_URL", "http://127.0.0.1:3000/hud?mode=wallpaper")
         screen = NSScreen.mainScreen()
         frame = screen.frame()
 
