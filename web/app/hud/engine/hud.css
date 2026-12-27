@@ -1,0 +1,71 @@
+.hud {
+  --fg: #d6ffe4; --dim: #6fae87; --accent: #2dff88; --accent2: #00c2a8; --warn: #ffb020; --bad: #ff4d6a;
+  --bg: #020905; --panel: rgba(6, 28, 16, .72); --line: rgba(45, 255, 136, .28);
+  position: relative; min-height: 100vh; overflow-x: clip; background: var(--bg); color: var(--fg);
+  font: 13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+.hud[data-theme="holo"] {
+  --fg: #e3f4ff; --dim: #7fa7c4; --accent: #4cc9ff; --accent2: #8b7bff; --bg: #030914;
+  --panel: rgba(8, 24, 46, .72); --line: rgba(76, 201, 255, .3);
+}
+.hud * { box-sizing: border-box; }
+.hud canvas.rain { position: fixed; inset: 0; width: 100%; height: 100%; opacity: .2; pointer-events: none; }
+.hud .frame { position: relative; display: grid; gap: 12px; padding: 14px; min-height: 100vh;
+  grid-template-columns: minmax(250px, 1fr) minmax(380px, 1.6fr) minmax(250px, 1fr);
+  grid-template-rows: auto 1fr auto; grid-template-areas: "top top top" "left mid right" "cmd cmd cmd"; }
+.hud .top { grid-area: top; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.hud .left { grid-area: left; } .hud .mid { grid-area: mid; } .hud .right { grid-area: right; } .hud .cmd { grid-area: cmd; }
+.hud .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.hud h1 { margin: 0; font-size: 17px; letter-spacing: .35em; color: var(--accent); text-shadow: 0 0 12px var(--accent); }
+.hud h2 { margin: 0 0 8px; font-size: 11px; letter-spacing: .25em; text-transform: uppercase; color: var(--accent); }
+.hud .panel { position: relative; background: var(--panel); border: 1px solid var(--line); padding: 12px;
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  backdrop-filter: blur(6px); animation: hud-in .5s ease both; }
+.hud .panel::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: hud-sweep 6s linear infinite; }
+.hud .row { display: flex; gap: 8px; justify-content: space-between; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.hud .row.new { animation: hud-flash 1.4s ease; }
+.hud .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.hud .dim { color: var(--dim); } .hud .bad { color: var(--bad); } .hud .warn { color: var(--warn); }
+.hud button, .hud input { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); padding: 4px 10px; }
+.hud button { cursor: pointer; transition: background .2s, box-shadow .2s; }
+.hud button:hover:not(:disabled), .hud button:focus-visible { background: var(--line); box-shadow: 0 0 10px var(--accent); }
+.hud button:disabled { opacity: .4; cursor: wait; }
+.hud input:focus-visible { outline: 1px solid var(--accent); }
+.hud .bar { height: 5px; background: var(--line); margin-top: 4px; }
+.hud .bar i { display: block; height: 100%; background: var(--accent); transition: width .8s ease; }
+.hud .bar i.bad { background: var(--bad); }
+.hud .orbit { position: relative; width: min(100%, 640px); aspect-ratio: 1; margin: 0 auto; }
+.hud .orbit svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--accent); }
+.hud .spin { transform-origin: 200px 200px; animation: hud-spin 40s linear infinite; }
+.hud .spin.rev { animation-direction: reverse; animation-duration: 26s; stroke: var(--accent2); }
+.hud .spin.fast { animation-duration: 12s; }
+.hud .core { position: absolute; inset: 33%; border-radius: 50%; display: grid; place-content: center; text-align: center;
+  border: 1px solid var(--accent); animation: hud-breathe 3.5s ease-in-out infinite; }
+.hud .core b { font-size: clamp(22px, 4vw, 38px); color: var(--accent); }
+.hud .paused .core { animation: none; border-color: var(--warn); } .hud .paused .spin { animation-play-state: paused; }
+.hud .node { position: absolute; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; padding: 0; background: var(--bg); }
+.hud .node.online { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 12px var(--accent); }
+.hud .node.planned { color: var(--dim); border-style: dashed; }
+.hud .node.selected { background: var(--accent); color: var(--bg); }
+.hud .node.pulse { animation: hud-pulse 1.2s ease 2; }
+.hud .detail { min-height: 150px; }
+.hud .tag { border: 1px solid var(--line); padding: 0 6px; font-size: 10px; }
+.hud .cmd form { display: flex; gap: 8px; } .hud .cmd input { flex: 1; min-width: 0; }
+.hud .boot { position: fixed; inset: 0; z-index: 5; background: var(--bg); display: grid; place-content: center;
+  color: var(--accent); white-space: pre; cursor: pointer; transition: opacity .5s; }
+.hud .boot.done { opacity: 0; pointer-events: none; }
+@keyframes hud-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes hud-sweep { 0% { transform: translateY(0); opacity: 1; } 60%, 100% { transform: translateY(160px); opacity: 0; } }
+@keyframes hud-flash { from { background: var(--line); } }
+@keyframes hud-spin { to { transform: rotate(360deg); } }
+@keyframes hud-breathe { 50% { box-shadow: 0 0 34px var(--accent), inset 0 0 34px var(--line); } }
+@keyframes hud-pulse { 50% { transform: scale(1.45); } }
+@media (max-width: 1050px) {
+  .hud .frame { grid-template-columns: 1fr; grid-template-areas: "top" "mid" "left" "right" "cmd"; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud *, .hud *::after { animation: none !important; transition: none !important; }
+  .hud canvas.rain { display: none; }
+}
+.hud .panel.cmd { position: sticky; bottom: 8px; z-index: 2; background: var(--bg); }

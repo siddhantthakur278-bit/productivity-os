@@ -1,0 +1,251 @@
+import { PODS } from "./pods.js";
+
+// Framework-free HUD. `adapter` supplies data and actions; all data is written with textContent.
+export function mount(root, adapter) {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const timers = [], cleanups = [], signatures = {}, seen = new Set();
+  let data = null, selected = 6, alive = true, raf = 0;
+
+  const el = (tag, props = {}, ...kids) => {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+      else if (k === "text") node.textContent = v;
+      else node.setAttribute(k, v);
+    }
+    node.append(...kids.filter((k) => k !== null && k !== false));
+    return node;
+  };
+  const when = (iso) => iso ? new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short",
+    day: "numeric", hour: "2-digit", minute: "2-digit" }) : "no deadline";
+
+  root.classList.add("hud");
+  try { root.dataset.theme = localStorage.getItem("hud-theme") || "phosphor"; } catch { root.dataset.theme = "phosphor"; }
+
+  // ---- static skeleton
+  const status = el("span", { class: "dim", role: "status", "aria-live": "polite", text: "linking…" });
+  const pauseBtn = el("button", { text: "Pause" });
+  const panel = (title) => {
+    const body = el("div");
+    return { box: el("section", { class: "panel" }, el("h2", { text: title }), body), body };
+  };
+  const approvals = panel("Authorisation required"), attendance = panel("Attendance"), telemetry = panel("Telemetry");
+  const detail = panel("Pod inspector"), schedule = panel("Schedule"), tasks = panel("Tasks"), events = panel("Event stream");
+  detail.body.className = "detail";
+
+  const orbit = el("div", { class: "orbit" });
+  orbit.innerHTML = `<svg viewBox="0 0 400 400" aria-hidden="true">
+    <circle cx="200" cy="200" r="172" opacity=".25"/>
+    <circle class="spin" cx="200" cy="200" r="142" stroke-dasharray="2 10" opacity=".7"/>
+    <circle class="spin rev" cx="200" cy="200" r="116" stroke-width="3" stroke-dasharray="90 40 20 40"/>
+    <circle class="spin fast" cx="200" cy="200" r="94" stroke-dasharray="40 18" opacity=".8"/></svg>`;
+  const coreCount = el("b", { text: "–" }), coreState = el("span", { class: "dim", text: "offline" });
+  orbit.append(el("div", { class: "core" }, coreCount, el("span", { text: "agents online" }), coreState));
+  const nodes = PODS.map((pod, i) => {
+    const angle = (i / PODS.length) * Math.PI * 2 - Math.PI / 2;
+    const node = el("button", { class: `node ${pod.phase === 1 ? "online" : "planned"}`, text: pod.id,
+      title: pod.name, "aria-label": `Pod ${pod.id}: ${pod.name}${pod.phase === 1 ? "" : " (planned)"}`,
+      style: `left:${50 + 43 * Math.cos(angle)}%;top:${50 + 43 * Math.sin(angle)}%`,
+      onclick: () => select(pod.id) });
+    orbit.append(node);
+    return node;
+  });
+
+  const input = el("input", { "aria-label": "Command", autocomplete: "off",
+    placeholder: "command: help · brief · add <task> · pause · resume · pod <n> · theme" });
+  const reply = el("div", { class: "dim", role: "status", "aria-live": "polite", text: "Press / to focus the command line." });
+  const form = el("form", {}, input, el("button", { type: "submit", text: "Run" }));
+  const rain = el("canvas", { class: "rain", "aria-hidden": "true" });
+  const frame = el("div", { class: "frame" },
+    el("header", { class: "top panel" }, el("h1", { text: "PRODUCTIVITY//OS" }),
+      adapter.demo ? el("span", { class: "tag warn", text: "DEMO DATA" }) : null, status,
+      el("div", {}, el("button", { text: "Brief me", onclick: brief }), " ",
+        el("button", { text: "Stop voice", onclick: hush }), " ", el("button", { text: "Theme", onclick: theme }), " ", pauseBtn)),
+    el("div", { class: "left col" }, approvals.box, attendance.box, telemetry.box),
+    el("div", { class: "mid col" }, orbit, detail.box),
+    el("div", { class: "right col" }, schedule.box, tasks.box, events.box),
+    el("div", { class: "cmd panel" }, form, reply));
+  root.replaceChildren(rain, frame);
+
+  // ---- actions
+  async function act(promise, done) {
+    try { await promise; reply.textContent = done; await refresh(); }
+    catch (e) { reply.textContent = `Failed: ${e.message}`; }
+  }
+  const action = (label, fn) => el("button", { text: label, onclick: async (ev) => {
+    ev.target.disabled = true; await act(fn(), `${label}: done`); ev.target.disabled = false; } });
+  pauseBtn.addEventListener("click", () => data && act(adapter.setPaused(!data.paused), data.paused ? "Automation resumed" : "Automation paused"));
+
+  const isOnline = (pod) => Boolean((data && data.agents && data.agents.total >= 100) || pod.phase === 1);
+
+  function select(id) {
+    selected = id;
+    nodes.forEach((n, i) => n.classList.toggle("selected", PODS[i].id === id));
+    const pod = PODS.find((p) => p.id === id);
+    detail.body.replaceChildren(
+      el("div", {}, el("b", { text: `Pod ${pod.id} · ${pod.name} ` }),
+        el("span", { class: "tag", text: isOnline(pod) ? "ONLINE" : `PLANNED · PHASE ${pod.phase}` })),
+      ...pod.helpers.map((h) => el("div", { class: "row" }, el("div", { text: h.id }),
+        el("div", { class: "dim", text: `${h.does}${h.model ? " · needs model" : ""}` }))));
+  }
+
+  function theme() {
+    root.dataset.theme = root.dataset.theme === "holo" ? "phosphor" : "holo";
+    try { localStorage.setItem("hud-theme", root.dataset.theme); } catch { /* preference only */ }
+  }
+
+  // ---- voice: browser speech, built from the data by plain rules (no model call)
+  function briefingText() {
+    const low = (data.attendance?.courses || []).filter((c) => c.low);
+    const next = data.schedule[0];
+    return [
+      `${data.tasks.length} open tasks.`,
+      next ? `Next block: ${next.title}, ${when(next.starts_at)}.` : "Nothing scheduled.",
+      low.length ? `Attendance is low in ${low.map((c) => c.code).join(", ")}.` : "No attendance warnings.",
+      data.approvals.length ? `${data.approvals.length} actions await your approval.` : "",
+      data.conflicts?.at_risk?.length ? `${data.conflicts.at_risk.length} items may miss their deadline.` : "",
+    ].join(" ");
+  }
+  function brief() {
+    if (!data) return;
+    const text = briefingText();
+    reply.textContent = text;
+    if (!("speechSynthesis" in window)) return;
+    hush();
+    speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  }
+  function hush() { if ("speechSynthesis" in window) speechSynthesis.cancel(); }
+
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const [cmd, ...rest] = input.value.trim().split(/\s+/);
+    const arg = rest.join(" ");
+    input.value = "";
+    if (cmd === "brief") brief();
+    else if (cmd === "theme") theme();
+    else if (cmd === "pause" || cmd === "resume") act(adapter.setPaused(cmd === "pause"), `Automation ${cmd}d`);
+    else if (cmd === "add" && arg) act(adapter.addTask(arg.slice(0, 200)), `Added: ${arg}`);
+    else if (cmd === "pod" && PODS.some((p) => p.id === Number(arg))) select(Number(arg));
+    else reply.textContent = "Commands: brief, add <task>, pause, resume, pod <1-20>, theme. This line matches keywords; it is not an AI chat.";
+  });
+  const keys = (ev) => {
+    if (ev.key === "/" && document.activeElement !== input) { ev.preventDefault(); input.focus(); }
+    if (ev.key === "Escape") hush();
+  };
+  addEventListener("keydown", keys);
+  cleanups.push(() => removeEventListener("keydown", keys));
+
+  // ---- rendering: a panel is rebuilt only when its data changes, so focus is not stolen
+  function draw(name, value, target, build, empty) {
+    const sig = JSON.stringify(value);
+    if (signatures[name] === sig) return;
+    signatures[name] = sig;
+    const rows = build(value);
+    target.body.replaceChildren(...(rows.length ? rows : [el("div", { class: "row dim", text: empty })]));
+  }
+  const row = (left, right, cls = "") => el("div", { class: `row ${cls}` }, left, right);
+  const meter = (label, percent, bad) => el("div", { class: "row" }, el("div", { style: "width:100%" },
+    el("div", { text: label }), el("div", { class: "bar" },
+      el("i", { class: bad ? "bad" : "", style: `width:${Math.min(100, percent || 0)}%` }))));
+
+  function render() {
+    status.textContent = data.paused ? "automation paused" : "systems nominal";
+    status.className = data.paused ? "warn" : data.dead_jobs.length ? "bad" : "dim";
+    if (!data.paused && data.dead_jobs.length) status.textContent = `${data.dead_jobs.length} failed job(s)`;
+    pauseBtn.textContent = data.paused ? "Resume" : "Pause";
+    orbit.parentElement.classList.toggle("paused", data.paused);
+    coreCount.textContent = data.agents.total;
+    coreState.textContent = data.paused ? "paused" : data.agents.total >= 100 ? "all pods online" : "of 100 planned";
+    nodes.forEach((n, i) => {
+      const online = isOnline(PODS[i]);
+      n.classList.toggle("online", online);
+      n.classList.toggle("planned", !online);
+      n.setAttribute("aria-label", `Pod ${PODS[i].id}: ${PODS[i].name}${online ? "" : " (planned)"}`);
+    });
+    select(selected);
+
+    draw("approvals", data.approvals, approvals, (list) => list.map((a) => row(el("div", { text: a.summary }),
+      el("div", {}, action("Approve", () => adapter.decide(a.id, true, a.payload_hash)), " ",
+        action("Reject", () => adapter.decide(a.id, false, a.payload_hash))))), "Nothing pending");
+    draw("attendance", data.attendance?.courses || [], attendance, (list) => list.map((c) => meter(
+      `${c.code} ${c.percent ?? "–"}% · ${!c.low ? `can miss ${c.can_miss_next}` : c.must_attend_next === null
+        ? "target unreachable" : `attend next ${c.must_attend_next}`}`, c.percent, c.low)), "No courses yet");
+    draw("telemetry", [data.memory_percent, data.disk_percent, data.jobs], telemetry, ([mem, disk, jobs]) => [
+      meter(`Server memory ${mem}%`, mem, mem > 85), meter(`Server disk ${disk}%`, disk, disk > 90),
+      row(el("div", { class: "dim", text: "Jobs" }), el("div", { text: Object.entries(jobs).map(([k, v]) => `${k} ${v}`).join(" · ") || "none" }))], "");
+    draw("schedule", data.schedule.slice(0, 7), schedule, (list) => list.map((b) =>
+      row(el("div", { text: b.title }), el("div", { class: "dim", text: when(b.starts_at) }))), "Nothing scheduled");
+    draw("tasks", data.tasks.slice(0, 7), tasks, (list) => list.map((t) =>
+      row(el("div", {}, el("div", { text: t.title }), el("div", { class: "dim", text: when(t.due_at) })),
+        action("Done", () => adapter.completeTask(t.id)))), "No open tasks");
+
+    const first = seen.size === 0;
+    draw("events", data.events.slice(0, 8), events, (list) => list.map((e) => {
+      const fresh = !first && !seen.has(e.id);
+      seen.add(e.id);
+      if (fresh && !reduced) {
+        const node = nodes[e.source_pod - 1];
+        node.classList.remove("pulse"); void node.offsetWidth; node.classList.add("pulse");
+      }
+      return row(el("div", { text: e.event_type }), el("div", { class: "dim", text: `pod ${e.source_pod}` }), fresh ? "new" : "");
+    }), "No events yet");
+  }
+
+  async function refresh() {
+    try {
+      const next = await adapter.overview();
+      if (!alive) return;
+      data = next; render();
+    } catch (e) {
+      status.textContent = `link lost: ${e.message}${data ? " (showing last data)" : ""}`;
+      status.className = "bad";
+    }
+  }
+
+  // ---- data rain: capped at 20 fps, stopped when hidden or when reduced motion is requested
+  if (!reduced) {
+    const ctx = rain.getContext("2d"), glyphs = "0123456789ABCDEF<>[]{}/\\|=+-*", size = 16;
+    let drops = [], last = 0;
+    const resize = () => {
+      rain.width = innerWidth; rain.height = innerHeight;
+      drops = Array.from({ length: Math.ceil(innerWidth / size) }, () => Math.random() * -60);
+    };
+    const step = (t) => {
+      raf = requestAnimationFrame(step);
+      if (t - last < 50) return;
+      last = t;
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.fillStyle = "rgba(0,0,0,.09)"; ctx.fillRect(0, 0, rain.width, rain.height);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = getComputedStyle(root).getPropertyValue("--accent");
+      ctx.font = `${size}px monospace`;
+      drops.forEach((y, i) => {
+        ctx.fillText(glyphs[(Math.random() * glyphs.length) | 0], i * size, y * size);
+        drops[i] = y * size > rain.height && Math.random() > .975 ? 0 : y + 1;
+      });
+    };
+    resize(); addEventListener("resize", resize);
+    cleanups.push(() => removeEventListener("resize", resize));
+    raf = requestAnimationFrame(step);
+
+    const boot = el("div", { class: "boot", title: "Click to skip" });
+    root.append(boot);
+    const lines = ["> boot sequence", "> scheduler ........ link", "> event bus ........ link",
+      "> approval gate .... armed", "> welcome back"];
+    const end = () => { boot.classList.add("done"); timers.push(setTimeout(() => boot.remove(), 600)); };
+    lines.forEach((line, i) => timers.push(setTimeout(() => { boot.textContent += `${line}\n`; }, i * 260)));
+    timers.push(setTimeout(end, lines.length * 260 + 300));
+    boot.addEventListener("click", end);
+  }
+
+  select(selected);
+  refresh();
+  timers.push(setInterval(() => { if (!document.hidden) refresh(); }, 5000));
+
+  return () => {
+    alive = false; hush(); cancelAnimationFrame(raf);
+    timers.forEach((t) => { clearTimeout(t); clearInterval(t); });
+    cleanups.forEach((f) => f());
+    root.replaceChildren();
+  };
+}
