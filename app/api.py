@@ -10,7 +10,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from . import approvals, briefings, events, llm, models as m, queue
+from . import approvals, briefings, events, llm, models as m, notifications, queue
 from .llm import BudgetExceededError, ProviderUnavailableError, build_gateway
 from .schemas import EventType, NewEvent
 from .security import wrap_untrusted
@@ -272,7 +272,34 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
             raise HTTPException(429, str(exc))
         except ProviderUnavailableError as exc:
             raise HTTPException(502, str(exc))
+        if categories.get("interview"):
+            notifications.dispatch_alert(
+                cfg,
+                f"INTERVIEW_DETECTED ({categories['interview']})",
+                "New interview email classified by Gemini.",
+                priority="high",
+            )
+        if categories.get("security"):
+            notifications.dispatch_alert(
+                cfg,
+                f"Security email alert ({categories['security']})",
+                "Security-related email(s) detected in Gmail sync.",
+                priority="high",
+            )
         return {"classified": updated, "categories": categories, "events_emitted": emitted}
+
+    @app.get("/alerts/status", dependencies=guard)
+    def get_alerts_status():
+        return notifications.alerts_status(cfg)
+
+    @app.post("/alerts/test", dependencies=guard)
+    def send_test_alert():
+        return notifications.dispatch_alert(
+            cfg,
+            "Test alert",
+            "Productivity OS outbound notifications are connected.",
+            priority="normal",
+        )
 
     @app.post("/sync/github", dependencies=guard)
     def run_github_sync():

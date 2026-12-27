@@ -37,6 +37,9 @@ class Settings:
     gemini_output_cost_per_mtok: float = field(
         default_factory=lambda: float(os.environ.get("GEMINI_OUTPUT_COST_PER_MTOK", "2.50"))
     )
+    discord_webhook_url: str = field(default_factory=lambda: os.environ.get("DISCORD_WEBHOOK_URL", ""))
+    telegram_bot_token: str = field(default_factory=lambda: os.environ.get("TELEGRAM_BOT_TOKEN", ""))
+    telegram_chat_id: str = field(default_factory=lambda: os.environ.get("TELEGRAM_CHAT_ID", ""))
 
 
 settings = Settings()
