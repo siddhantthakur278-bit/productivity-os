@@ -74,6 +74,7 @@
   .hud canvas.rain { display: none; }
 }
 .hud .panel.cmd { position: relative; z-index: 2; background: var(--bg); }
+.hud .panel.cmd [role="status"] { white-space: pre-wrap; margin-top: 6px; }
 /* Lightweight mode for macOS live desktop wallpaper: eliminates backdrop-filter + canvas lag and fits 1440x900 cleanly */
 .hud[data-mode="wallpaper"] canvas.rain { display: none; }
 .hud[data-mode="wallpaper"] .panel { backdrop-filter: none; background: rgba(4, 20, 11, 0.92); padding: 8px 10px; }

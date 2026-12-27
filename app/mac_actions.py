@@ -84,6 +84,17 @@ def play_song(query: str, *, service: str = "youtube", run_fn=subprocess.run) ->
     return {"ok": True, "song": cleaned, "url": url, "reply": f"Searching and opening {cleaned} on {service.title()}."}
 
 
+def web_search(query: str, *, run_fn=subprocess.run) -> dict[str, Any]:
+    if not is_macos():
+        return {"ok": False, "error": "Opening browser search is only available on your local Mac."}
+    cleaned = query.strip()[:200]
+    if not cleaned:
+        return {"ok": False, "error": "Please tell me what to search."}
+    url = f"https://www.google.com/search?q={quote_plus(cleaned)}"
+    _run(["open", url], run_fn=run_fn)
+    return {"ok": True, "query": cleaned, "url": url, "reply": f"Opened web search for: {cleaned}."}
+
+
 def scroll(direction: str, *, run_fn=subprocess.run) -> dict[str, Any]:
     if not is_macos():
         return {"ok": False, "error": "macOS desktop actions are only available on your local Mac."}

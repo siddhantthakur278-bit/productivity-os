@@ -34,6 +34,8 @@ IntentName = Literal[
     "open_app",
     "open_chrome_profile",
     "play_song",
+    "web_search",
+    "ask_ai",
     "scroll",
     "media_control",
     "unknown",
@@ -82,6 +84,14 @@ def _rules_parse(text: str) -> ParsedCommand | None:
             argument=target,
             reply=f"Delete requires your approval for: {target}.",
         )
+    m_search = re.search(
+        r"\b(?:go\s+to\s+(?:the\s+)?browsers?\s+(?:and\s+)?(?:web\s+)?search|web\s+search|google(?:\s+for)?|search(?:\s+online|\s+the\s+web|\s+browser)?(?:\s+for)?)\s+(.+)$",
+        raw,
+        re.I,
+    )
+    if m_search:
+        q = m_search.group(1).strip()[:200]
+        return ParsedCommand(intent="web_search", pod_id=15, argument=q, reply=f"Searching the web for {q}.")
     m_play = re.match(r"^(?:play(?:\s+a)?\s+song|play)\s+(.+?)(?:\s+on\s+(spotify|youtube))?$", raw, re.I)
     if m_play:
         song = m_play.group(1).strip()[:120]
@@ -131,9 +141,12 @@ def parse_command(s: Session, cfg: Settings, text: str) -> ParsedCommand:
             prompt=(
                 "Map the user's request to one allowlisted intent: "
                 "add_task, request_delete_task, pause, resume, sync_github, sync_codeforces, "
-                "sync_gmail, select_pod, brief, status, or unknown. "
-                "Set pod_id (1-20) to the relevant domain pod, argument to the task title or pod number, "
-                "and reply to one short spoken sentence as that pod's lead agent. "
+                "sync_gmail, select_pod, brief, status, open_app, open_chrome_profile, "
+                "play_song, web_search, ask_ai, scroll, media_control, or unknown. "
+                "Use web_search when the user wants to search the web/browser. "
+                "Use ask_ai when the user asks a general question, wants ideas, explanations, or drafts. "
+                "Set pod_id (1-20) to the relevant domain pod, argument to the query/task/app/pod, "
+                "and reply to one concise helpful answer (max 240 chars) as that pod's lead agent. "
                 "Never pretend to execute shell commands, send emails, pay money, or delete without approval."
             ),
             input_data={"command": text[:300]},
@@ -222,6 +235,47 @@ def execute_command(s: Session, cfg: Settings, reg: Registry, text: str) -> dict
         res = mac_actions.play_song(song, service=svc)
         executed = bool(res.get("ok"))
         reply = res.get("reply") or res.get("error", reply)
+    elif intent == "web_search" and parsed.argument:
+        res = mac_actions.web_search(parsed.argument)
+        executed = bool(res.get("ok"))
+        reply = res.get("reply") or res.get("error", reply)
+        # Also answer directly with Gemini if configured so the HUD shows useful results too
+        gw = build_gateway(cfg)
+        if gw.providers:
+            class AnswerOut(BaseModel):
+                answer: str = Field(max_length=1200)
+            try:
+                ai = gw.complete(
+                    s,
+                    task="hud.answer",
+                    schema=AnswerOut,
+                    prompt="Provide a concise, directly useful answer to the user's search query (plain text, bullet points if listing ideas).",
+                    input_data={"query": parsed.argument},
+                    priority=2,
+                    max_tokens=500,
+                )
+                reply = f"{reply}\n{ai.data.answer}"
+            except (BudgetExceededError, ProviderUnavailableError):
+                pass
+    elif intent == "ask_ai":
+        gw = build_gateway(cfg)
+        if gw.providers:
+            class AnswerOut(BaseModel):
+                answer: str = Field(max_length=1200)
+            try:
+                ai = gw.complete(
+                    s,
+                    task="hud.answer",
+                    schema=AnswerOut,
+                    prompt="Answer the user's request concisely and helpfully as their productivity OS assistant.",
+                    input_data={"request": text[:400]},
+                    priority=2,
+                    max_tokens=500,
+                )
+                reply = ai.data.answer
+                executed = True
+            except (BudgetExceededError, ProviderUnavailableError):
+                reply = "AI is unavailable right now."
     elif intent == "scroll" and parsed.argument:
         res = mac_actions.scroll(parsed.argument)
         executed = bool(res.get("ok"))

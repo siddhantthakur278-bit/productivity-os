@@ -28,6 +28,14 @@ def test_rules_command_add_delete_approval_and_pause(db, reg):
         assert r_pod["intent"] == "select_pod" and r_pod["pod_id"] == 14
 
 
+def test_web_search_command_parsing():
+    parsed = commands._rules_parse("go to the browsers web search 10 project ideas necessary to build or improve CV")
+    assert parsed is not None
+    assert parsed.intent == "web_search"
+    assert "10 project ideas" in parsed.argument
+    assert parsed.pod_id == 15
+
+
 def test_command_api_endpoint(tmp_path):
     cfg = Settings(
         database_url=f"sqlite:///{tmp_path / 'cmd.db'}",
